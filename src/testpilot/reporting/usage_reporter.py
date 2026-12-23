@@ -96,7 +96,7 @@ def _markdown(report: Mapping[str, Any], analysis: Any) -> str:
     lines = ["# Core Agent Cost Report", "", f"- coverage: `{report.get('coverage')}`", f"- execution_path: `{report.get('execution_path')}`", f"- agent state: `{report.get('agent_state', {}).get('initial_agent_state', '')}` → `{report.get('agent_state', {}).get('final_agent_state', '')}`", "", "| case | planning tokens | deterministic actions | recovery tokens | direct total |", "|---|---:|---:|---:|---:|"]
     for row in report.get("per_case", []):
         lines.append(f"| {row['case_id']} | {row['agent']['total_tokens']} | {row['deterministic_remediation']['actions']} | {row['agent_recovery']['total_tokens']} | {row['direct_total_tokens']} |")
-    lines += ["", f"- shared run-analysis tokens: {report.get('shared', {}).get('run_analysis_tokens', 0)}", f"- all core model tokens: {report.get('total', {}).get('all_core_model_tokens', 0)}", "", "## Analysis", "", "```", summary, "```"]
+    lines += ["", f"- shared run-analysis tokens: {report.get('shared', {}).get('run_analysis_tokens', 0)}", f"- all core model tokens: {report.get('total', {}).get('all_core_model_tokens', 0)}", f"- usage: `{report.get('total', {}).get('usage_status', '')}`", "", "## Analysis", "", "```", summary, "```"]
     return "\n".join(lines) + "\n"
 
 

@@ -6,11 +6,13 @@ from collections.abc import Mapping, Sequence
 import hashlib
 from importlib import metadata
 import json
+import os
 from pathlib import Path
+import re
 import subprocess
 from typing import Any
 
-_SKIP_DIRS = {"__pycache__", "reports"}
+_RUN_FOLDER = re.compile(r"(repeat-)?\d{8}T\d{12}")
 # First digest of each package in this process: the code already imported.
 _FIRST_SEEN: dict[Path, dict[str, str]] = {}
 
@@ -19,44 +21,51 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _skipped(parts: Sequence[str]) -> bool:
+    """Bytecode, hidden files and the folders core writes for a run are not part of a package."""
+    return any(part == "__pycache__" or part.startswith(".") or _RUN_FOLDER.fullmatch(part) for part in parts)
+
+
+def _files(root: Path) -> dict[str, Path]:
+    found = {path.relative_to(root): path for path in sorted(root.rglob("*")) if path.is_file()}
+    return {name.as_posix(): path for name, path in found.items() if not _skipped(name.parts)}
+
+
+def _digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def hash_files(root: Path) -> dict[str, str]:
     """Digest every file of a package, keyed by its path relative to *root*."""
-    digests: dict[str, str] = {}
-    for path in sorted(root.rglob("*")):
-        parts = path.relative_to(root).parts
-        if any(part in _SKIP_DIRS or part.startswith(".") for part in parts):
-            continue
-        if path.is_file():
-            digests["/".join(parts)] = _sha256(path.read_bytes())
-    return digests
+    return {name: _digest(path) for name, path in _files(root).items()}
 
 
 def _combined(digests: Mapping[str, str]) -> str:
     return _sha256("\n".join(f"{name} {value}" for name, value in sorted(digests.items())).encode())
 
 
-def _git(root: Path, *args: str) -> str | None:
+def _git(root: Path, *args: str) -> str:
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     command = ["git", "-C", str(root), *args]
-    try:
-        done = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return done.stdout if done.returncode == 0 else None
+    return subprocess.run(command, env=env, capture_output=True, text=True, timeout=10, check=True).stdout
 
 
 def git_state(root: Path) -> dict[str, Any]:
-    """Tell committed, modified, untracked and not-in-git sources apart."""
-    if _git(root, "rev-parse", "--is-inside-work-tree") is None:
+    """Tell committed, modified, untracked and not-in-git sources apart. Raises when git fails."""
+    if not any((folder / ".git").exists() for folder in (root, *root.parents)):
         return {"state": "not_in_git"}
-    status = _git(root, "status", "--porcelain", "--untracked-files=all", "--", ".")
-    if not _git(root, "ls-files", "--", "."):
+    tracked = set(_git(root, "ls-files", "-z", "--recurse-submodules", "--", ".").split("\0"))
+    untracked = len(_files(root).keys() - tracked)
+    if tracked == {""}:
         return {"state": "untracked"}
-    lines = (status or "").splitlines()
+    status = ("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=untracked", "--", ".")
+    modified = len(_git(root, *status).splitlines())
     return {
-        "state": "modified" if lines else "committed",
-        "commit": (_git(root, "rev-parse", "HEAD") or "").strip(),
-        "modified_files": sum(not line.startswith("??") for line in lines),
-        "untracked_files": sum(line.startswith("??") for line in lines),
+        "state": "modified" if modified or untracked else "committed",
+        "commit": _git(root, "rev-parse", "HEAD").strip(),
+        "modified_files": modified,
+        "untracked_files": untracked,
     }
 
 
@@ -70,11 +79,17 @@ def _install_kind(distribution: Any) -> str:
 def _record_mismatch(root: Path, distribution: Any, digests: Mapping[str, str]) -> list[str]:
     """Names under *root* that differ from, or are missing in, the wheel's RECORD."""
     expected: dict[str, str] = {}
+    actual = {name: _urlsafe(value) for name, value in digests.items()}
     for item in distribution.files or []:
         path = Path(distribution.locate_file(item)).resolve()
-        if path.is_relative_to(root) and item.hash is not None:
+        if item.hash is None or _skipped(item.parts):
+            continue
+        if path.is_relative_to(root):
             expected[path.relative_to(root).as_posix()] = item.hash.value
-    actual = {name: _urlsafe(value) for name, value in digests.items()}
+        else:  # a second package of the same wheel
+            expected[item.as_posix()] = item.hash.value
+            if path.is_file():
+                actual[item.as_posix()] = _urlsafe(_digest(path))
     return sorted(
         name for name in {*expected, *actual}
         if not name.endswith(".pyc") and expected.get(name) != actual.get(name)
@@ -145,24 +160,27 @@ def core_distribution() -> Any:
 class Provenance:
     """Collects at the start of a round and compares again at the end."""
 
-    def __init__(self, plugin: Any, distribution: Any, cases: Sequence[Mapping[str, Any]]) -> None:
+    def __init__(self, plugin: Any, distribution: Any) -> None:
         import testpilot
         from testpilot.api import API_VERSION
 
         self._roots = {"core": Path(testpilot.__file__).parent}
         plugin_root = getattr(plugin, "plugin_root", None)
         if plugin_root is not None:
-            self._roots["plugin"] = Path(plugin_root)
+            root = Path(plugin_root).resolve()
+            while (root / "__init__.py").is_file() and (root.parent / "__init__.py").is_file():  # the class may lie in a sub package
+                root = root.parent
+            self._roots["plugin"] = root
         installed = {"core": (core_distribution(), "unknown"), "plugin": (distribution, getattr(plugin, "version", ""))}
         self.packages = {name: describe_package(root, *installed[name]) for name, root in self._roots.items()}
         self.sdk = API_VERSION
-        self.cases = case_digests(cases)
+        self.cases: dict[str, str] = {}
 
     def finish(self) -> dict[str, Any]:
         for name, root in self._roots.items():
             try:
                 self.packages[name]["changed_during_run"] = changed_files(root)
-            except OSError as exc:
+            except Exception as exc:
                 self.packages[name]["error"] = type(exc).__name__
         return self.to_dict()
 

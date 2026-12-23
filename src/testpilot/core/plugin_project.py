@@ -117,9 +117,11 @@ def _import_from_project(module_name: str, project_root: Path) -> Any:
 
     try:
         module = importlib.import_module(module_name)
-    except ImportError as exc:
+    except Exception as exc:
+        from testpilot.core.plugin_loader import OLDER_SDK_HINT
+
         raise PluginProjectError(
-            f"cannot import {module_name!r} from {project_root}: {exc}"
+            f"cannot import {module_name!r} from {project_root}: {exc}; {OLDER_SDK_HINT}"
         ) from exc
 
     if not _module_is_under(module, project_root):

@@ -58,6 +58,8 @@ _MIGRATE = (
     "(run 'testpilot skill' to find migration-2.0.md)"
 )
 
+OLDER_SDK_HINT = f"if the plugin was written for SDK 1.x, {_MIGRATE}"
+
 
 def incompatible_import(name: str, exc: ImportError, api: str) -> IncompatiblePluginError | None:
     """The clear error for a plugin that imports a name this SDK no longer has."""

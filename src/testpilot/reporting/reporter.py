@@ -14,10 +14,12 @@ from pathlib import Path
 from typing import Any, Mapping, Protocol, Sequence
 
 def _overall_status(case: Mapping[str, Any]) -> str:
+    if case.get("result") in ("Pass", "Fail"):  # a row of core: the verdict itself
+        return "Pass" if case["result"] == "Pass" else "Failed"
     kind = str(case.get("diagnostic_status", "")).strip()
     if kind == "Pass":
         return "Pass"
-    if kind.startswith("Fail"):
+    if kind.startswith("Fail") or kind == "Inconclusive":
         return "Failed"
     return "Mixed"
 
@@ -276,16 +278,15 @@ class MarkdownReporter:
     ) -> None:
         lines.append("## Summary")
         lines.append("")
-        header = "| case_id | source_row | diagnostic_status | comment |"
-        sep = "|---------|------------|-------------------|---------|"
+        header = "| case_id | diagnostic_status | comment |"
+        sep = "|---------|-------------------|---------|"
         lines.append(header)
         lines.append(sep)
         for case in case_results:
             cid = case.get("case_id", "")
-            row = case.get("source_row", "")
             diagnostic = case.get("diagnostic_status", "")
             comment = case.get("comment", "")
-            lines.append(f"| {cid} | {row} | {diagnostic} | {comment} |")
+            lines.append(f"| {cid} | {diagnostic} | {comment} |")
         lines.append("")
 
     @staticmethod
@@ -379,7 +380,6 @@ class MarkdownReporter:
             # Emit any extra keys not yet rendered
             shown = {
                 "case_id",
-                "source_row",
                 "executed_test_command",
                 "command_output",
                 "comment",

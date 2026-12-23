@@ -16,6 +16,7 @@ WORDS = {
     "bands?": "bands", "wi-?fi": "Wi-Fi", "llapi": "wifi_llapi", "[256]g": "6G", "24g": "24g", r"2\.4g": "2.4G",
     "uart": "UART", "fw[_ -]?ver(?:sion)?": "dut_fw_ver", "firmware[_ -]?version": "firmware version",
     "xlsx?": "report.xlsx", "openpyxl": "openpyxl", "copilot[_-]?sdk": "github-copilot-sdk", "azure": "Azure",
+    "ssh": "ssh", "adb": "adb", "2g4": "2g4", "[256] ?ghz": "5 GHz",
 }
 FORBIDDEN = re.compile(rf"(?<![A-Za-z0-9])(?:{'|'.join(WORDS)})(?![A-Za-z0-9])|/dev/tty", re.IGNORECASE)
 SUFFIXES = {".py", ".md", ".yaml", ".html", ".json", ".toml"}
@@ -29,6 +30,7 @@ def test_core_names_no_board_layer_and_no_product():
         for match in FORBIDDEN.finditer(line)
     ]
     assert hits == []
+    assert not [name for name in ("transport", "runtime") if (CORE / name).exists()]
 
 
 @pytest.mark.parametrize("text", [*WORDS.values(), "/dev/ttyUSB0", "dut_log_path", "capture_dut"])

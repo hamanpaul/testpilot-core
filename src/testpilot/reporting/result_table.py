@@ -143,23 +143,19 @@ def write_report(
     note: str = "",
 ) -> tuple[Path, str]:
     """Write the report and return (path, why the template was not used or "")."""
-    problem, name = "", "report_template"
+    problem, source = "", Path("report_template")
     try:
-        given = template() if template is not None else None
-        if given is not None:
-            source = Path(given)
-            name = source.name
+        chosen = template() if template is not None else None
+        if chosen is not None:
+            source = Path(chosen)
             if source.suffix not in SUFFIXES:
                 raise TemplateError("a template must end in .md or .html")
             text = fill(source.read_text(encoding="utf-8"), run, rows, suffix=source.suffix, fields=fields)
             path = directory / f"report{source.suffix}"
             path.write_text(text, encoding="utf-8", errors="backslashreplace")
             return path, ""
-    except TemplateError as exc:
-        problem = f"{name}: {exc}"
     except Exception as exc:
-        problem = f"{name}: {type(exc).__name__}"
-    if problem:
+        problem = f"{source.name}: {exc if isinstance(exc, TemplateError) else type(exc).__name__}"
         note = f"Template not used. {problem}"
     text = fill(DEFAULT_TEMPLATE, run, rows)
     path = directory / "report.md"

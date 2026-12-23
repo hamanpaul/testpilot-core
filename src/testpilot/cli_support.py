@@ -10,7 +10,7 @@ from testpilot._plain import Console
 
 from testpilot.core.orchestrator import Orchestrator
 from testpilot.core.plugin_base import IncompatiblePluginError
-from testpilot.core.plugin_loader import PluginLoader
+from testpilot.core.plugin_loader import OLDER_SDK_HINT, PluginLoader
 from testpilot.core.results import CaseSelectionError
 from testpilot.core.testbed_bootstrap import effective_testbed
 from testpilot.core.testbed_config import TestbedConfig
@@ -48,7 +48,12 @@ def load_registered_plugin(plugin_name: str) -> Any:
     try:
         return PluginLoader.for_entry_points().load(plugin_name)
     except (FileNotFoundError, IncompatiblePluginError, TypeError, ValueError) as exc:
-        raise click.ClickException(str(exc)) from exc
+        raise click.UsageError(str(exc)) from exc
+    except Exception as exc:
+        log.debug("plugin not loaded", exc_info=True)
+        raise click.UsageError(
+            f"plugin {plugin_name!r} cannot be loaded: {type(exc).__name__}: {exc}; {OLDER_SDK_HINT}"
+        ) from exc
 
 
 def get_orchestrator(ctx: Any, plugin_name: str | None = None) -> Orchestrator:
@@ -59,7 +64,7 @@ def get_orchestrator(ctx: Any, plugin_name: str | None = None) -> Orchestrator:
     plugin = load_registered_plugin(plugin_name)
     testbed = effective_testbed(plugin.plugin_root, plugin_name, root / "configs")
     orchestrator = Orchestrator(project_root=root)
-    orchestrator.config = TestbedConfig(testbed)
+    orchestrator.config = orchestrator._config_nobody_chose = TestbedConfig(testbed)
     return orchestrator
 
 
@@ -87,8 +92,8 @@ def run_plugin_cases(
     stop_on_fail: bool = False,
 ) -> None:
     """Run plugin cases and end the process with the code :func:`exit_code` gives."""
-    orch = get_orchestrator(ctx, plugin_name)
     try:
+        orch = get_orchestrator(ctx, plugin_name)
         result = orch.run(
             plugin_name, list(case_ids) or None,
             repeat=repeat, duration=duration, stop_on_fail=stop_on_fail,
@@ -96,6 +101,8 @@ def run_plugin_cases(
         code = exit_code(result)
     except (CaseSelectionError, AgentSettingsError) as exc:
         raise click.UsageError(str(exc)) from exc
+    except click.ClickException:
+        raise
     except Exception as exc:
         result, code = getattr(exc, "run_payload", {}), EXIT_NOT_FINISHED
         log.debug("run failed", exc_info=True)

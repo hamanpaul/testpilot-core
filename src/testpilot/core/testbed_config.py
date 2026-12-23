@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import re
 from pathlib import Path
@@ -31,7 +32,7 @@ class TestbedConfig:
             log.debug("testbed config not found: %s", self.path)  # run.json records which file was used
             return
         self.source_text = self.path.read_text(encoding="utf-8")
-        raw = yaml.safe_load(self.source_text)
+        raw = yaml.safe_load(io.StringIO(self.source_text))  # from a stream, so an error quotes no line
         self._raw = raw if isinstance(raw, dict) else {}
         self._data = self._raw.get("testbed", self._raw)
         self._variables = {

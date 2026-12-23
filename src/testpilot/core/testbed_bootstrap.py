@@ -88,6 +88,9 @@ def stage_plugin_testbed(
                     template,
                 )
             return destination
+        if staged_from(current)[0] is None:
+            log.warning("configs/testbed.yaml was not staged by testpilot; it is kept as testbed.yaml.bak")
+            destination.replace(configs_dir / f"{EFFECTIVE_TESTBED}.bak")
 
     destination.write_text(marker + template_text, encoding="utf-8")
     return destination

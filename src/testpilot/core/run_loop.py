@@ -11,7 +11,7 @@ from typing import Any
 from testpilot.core.case_utils import sanitize_case_id
 from testpilot.core.execution_engine import UNKNOWN_REASON, RetryResult
 from testpilot.core.prepared_run import PreparedRun
-from testpilot.core.provenance import Provenance, testbed_record
+from testpilot.core.provenance import Provenance, case_digests, testbed_record
 from testpilot.core.results import CaseSelectionError, OutcomeUnknown, PluginContractError, round_class
 from testpilot.core.run_context import (
     CaseRunRecord,
@@ -59,7 +59,7 @@ def bind(plugin: Any, orchestrator: Any) -> bool:
 
 
 def _apply_plugin_policy(plugin: Any, policy: dict[str, Any]) -> dict[str, Any]:
-    """Core runs one case at a time; a plugin may only confirm that."""
+    """Core runs one case at a time, whatever the plugin asks for."""
     wanted = plugin.execution_policy({})
     asked = {**policy, **(wanted if isinstance(wanted, dict) else {})}
     own = {"mode": "sequential", "max_concurrency": 1}
@@ -150,12 +150,16 @@ def run(
                 _optional(plugin, "bind_project_root", root)
         else:
             bound = bind(plugin, orchestrator)
+        distribution = getattr(orchestrator.loader, "distribution_of", lambda _name: None)(plugin_name)
+        provenance = Provenance(plugin, distribution)
+        record["testbed"] = testbed_record(topology, plugin, root)
         if not bound:
             raise RunAborted("testbed_config_binding_failed")
         given = plugin.prepare_run(case_ids)
         prepared = PreparedRun(cases=list(given.cases), artifacts=dict(given.artifacts))
         cases = list(prepared.cases)
         _check_cases(plugin, cases)
+        provenance.cases = case_digests(cases)
         selector = orchestrator.runner_selector
         agent_config = selector.load_agent_config(plugin_name, plugin=plugin)
         policy = _apply_plugin_policy(plugin, selector.build_execution_policy(agent_config))
@@ -174,11 +178,9 @@ def run(
             plugin_name=plugin_name, project_root=root, topology=topology, run_id=run_id,
             round_index=round_index, artifact_dir=directory, cases=cases, execute=execute,
         )
-        distribution = getattr(orchestrator.loader, "distribution_of", lambda _name: None)(plugin_name)
-        provenance = Provenance(plugin, distribution, cases)
         record.update(
             selected_case_ids=context.unfinished_case_ids, execution=policy,
-            provenance=provenance.to_dict(), testbed=testbed_record(topology, plugin, root),
+            provenance=provenance.to_dict(),
         )
         write_json(directory / "run.json", record)
         if runner is not None:
@@ -279,7 +281,15 @@ def _attach_agent_accounts(orchestrator: Any, result: RunResult, payload: dict[s
             return {"status": self.status}
 
     try:
-        usage = orchestrator.usage_ledger.freeze()
+        ledger = orchestrator.usage_ledger
+        for item in result.cases:
+            for attempt in item.retry.attempts:
+                if attempt.get("agent"):  # its tokens are in agent_takeover/<case>.json
+                    ledger.finish_invocation(ledger.start_invocation(
+                        run_id=result.run_id, session_id="", case_id=item.case_id, purpose="agent_recovery",
+                        model=attempt["agent"]["cli"],
+                    ), status="completed")
+        usage = ledger.freeze()
         report = usage_reporter.build_core_cost_report(
             run_result=result, planning_by_case={}, agent_state={}, usage=usage, analysis=_Skipped(),
             agent_recovery_support=getattr(orchestrator, "agent_recovery_support", {}),

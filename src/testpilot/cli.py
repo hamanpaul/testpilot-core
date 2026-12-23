@@ -1482,7 +1482,8 @@ def list_plugins(ctx: click.Context) -> None:
         try:
             plugin = orch.loader.load(name)
             cases = plugin.discover_cases()
-            table.add_row(name, f"v{plugin.version} ({len(cases)} cases)")
+            version = getattr(orch.loader.distribution_of(name), "version", plugin.version)
+            table.add_row(name, f"v{version} ({len(cases)} cases)")
         except Exception as e:
             table.add_row(name, f"[red]error: {e}[/red]")
     console.print(table)

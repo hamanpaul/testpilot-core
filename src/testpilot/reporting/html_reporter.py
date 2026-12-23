@@ -335,20 +335,19 @@ class HtmlReporter:
             "<h2>Summary</h2>",
             "<table>",
             "<thead><tr>",
-            "<th>Case ID</th><th>Row</th>",
+            "<th>Case ID</th>",
             "<th>Overall</th><th>Diagnostic</th><th>Comment</th>",
             "</tr></thead>",
             "<tbody>",
         ]
         for case in case_results:
             cid = _esc(case.get("case_id", ""))
-            row = _esc(case.get("source_row", ""))
             overall = _overall_chip(_overall_status(case))
             diag = _esc(case.get("diagnostic_status", ""))
             comment = _esc(case.get("comment", ""))
             anchor = f'<a href="#{_esc(case.get("case_id", ""))}">{cid}</a>'
             lines.append(
-                f"<tr><td>{anchor}</td><td class='num'>{row}</td>"
+                f"<tr><td>{anchor}</td>"
                 f"<td>{overall}</td><td>{diag}</td><td>{comment}</td></tr>"
             )
         lines.append("</tbody></table>")
@@ -449,11 +448,8 @@ class HtmlReporter:
             lines.append('<div class="detail-body">')
 
             # Meta line
-            row = case.get("source_row", "")
             diag = case.get("diagnostic_status", "")
             meta_parts = []
-            if row:
-                meta_parts.append(f"<strong>Row:</strong> {_esc(row)}")
             if diag:
                 meta_parts.append(f"<strong>Diagnostic:</strong> {_esc(diag)}")
             if meta_parts:
