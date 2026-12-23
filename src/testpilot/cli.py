@@ -892,9 +892,10 @@ def main(
 
     \b
     A plugin can be selected two ways:
-      testpilot <PLUGIN_NAME> [ARGS]...  registry mode — an installed plugin,
-                                         resolved via testpilot.plugins entry
-                                         points
+      testpilot <PLUGIN_NAME> [ARGS]...  registry mode — an installed plugin
+                                         that registers a command of its own;
+                                         'testpilot run <PLUGIN_NAME>' works
+                                         for every installed plugin
       testpilot <PLUGIN_PATH> [ARGS]...  path mode — a plugin project directory
                                          (the one holding pyproject.toml with a
                                          testpilot.plugins entry point); runs

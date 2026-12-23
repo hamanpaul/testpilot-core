@@ -101,7 +101,8 @@ class PluginBase(ABC):
         """執行單一測試步驟。
 
         Returns:
-            dict with keys: success (bool), output (str), captured (dict), timing (float)
+            A mapping. Core reads ``success`` (exactly True or False), ``output``, ``command``,
+            ``outcome`` and ``transport_result``; everything else is for ``evaluate``.
         """
 
     @abstractmethod
@@ -117,8 +118,7 @@ class PluginBase(ABC):
     ) -> Mapping[str, Any] | None:
         """Clean up test state.
 
-        API 1.5 plugins may return a bounded failure mapping with ``status``
-        ``failed`` or ``unknown``. ``None`` remains successful legacy cleanup.
+        Return None, or a mapping with ``status`` ``failed`` or ``unknown``.
         """
 
     # -- optional live remediation hooks --------------------------------------
@@ -132,12 +132,7 @@ class PluginBase(ABC):
         runner: dict[str, Any] | None = None,
         remediation_policy: dict[str, Any] | None = None,
     ) -> Any:
-        """Optional agent-backed remediation proposal hook.
-
-        Default implementation is disabled. Plugins may override to return a
-        structured remediation decision dict. Deterministic validation still
-        happens in the core coordinator.
-        """
+        """Not called by core. Use :meth:`build_remediation_decision`."""
         del case, failure_snapshot, topology, runner, remediation_policy
         return None
 
@@ -150,7 +145,7 @@ class PluginBase(ABC):
         runner: dict[str, Any] | None = None,
         remediation_policy: dict[str, Any] | None = None,
     ) -> Any:
-        """Optional builtin fallback for safe remediation decisions."""
+        """Propose a repair between two attempts, or None. Core checks it before it runs."""
         del case, failure_snapshot, topology, runner, remediation_policy
         return None
 
@@ -182,11 +177,9 @@ class PluginBase(ABC):
         runner: dict[str, Any] | None = None,
         remediation_policy: dict[str, Any] | None = None,
     ) -> Any:
-        """Return bounded domain context and an environment capability catalog.
+        """Deprecated and not called in a normal run: core has no model that writes the plan.
 
-        Core owns prompt construction and the LLM call. The default keeps tier-2
-        disabled until a plugin explicitly advertises its environment-only
-        recovery capabilities.
+        Implement :meth:`request_takeover` instead.
         """
         del case, failure_snapshot, topology, runner, remediation_policy
         return None
@@ -197,7 +190,7 @@ class PluginBase(ABC):
         plan: Any,
         topology: Any,
     ) -> dict[str, Any]:
-        """Execute a core-validated tier-2 environment repair plan."""
+        """Deprecated like :meth:`build_tier2_remediation_context`; use :meth:`request_takeover`."""
         del case, plan, topology
         return {
             "success": False,
@@ -244,9 +237,7 @@ class PluginBase(ABC):
     def bind_testbed_config(self, topology: Any) -> None:
         """Receive the active, already-loaded testbed configuration for a run.
 
-        Core calls this after run-capability admission and before custom runner
-        construction or plugin preparation. The default is a no-op so existing
-        plugins retain their behavior.
+        Core calls this before ``create_runner`` and ``prepare_run``.
         """
         del topology
 
@@ -259,16 +250,16 @@ class PluginBase(ABC):
     def create_reporter(self) -> Any:
         """Return a reporter instance for this plugin.
 
-        Defaults to None (use orchestrator default). Override to provide
-        a plugin-specific reporter implementing the IReporter protocol.
+        Defaults to None: core writes ``report.md``, or fills ``report_template()``.
+        Override to provide a reporter implementing the IReporter protocol.
         """
         return None
 
     def create_runner(self) -> Any:
         """Return a runner that owns the full run loop, or None.
 
-        Plugins that drive their own run/report pipeline override this.
-        Default None → orchestrator uses skeleton behavior.
+        Plugins that decide the order of the cases themselves override this.
+        Default None: core runs the selected cases one after the other.
         """
         return None
 

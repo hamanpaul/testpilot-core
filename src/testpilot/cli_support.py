@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-import os
+import signal
+import sys
 from typing import Any
 
 import click
@@ -13,8 +14,6 @@ from testpilot.core.orchestrator import Orchestrator
 from testpilot.core.plugin_base import IncompatiblePluginError
 from testpilot.core.plugin_loader import OLDER_SDK_HINT, PluginLoader
 from testpilot.core.results import CaseSelectionError
-from testpilot.core.testbed_bootstrap import effective_testbed
-from testpilot.core.testbed_config import TestbedConfig
 from testpilot.takeover.agents import AgentSettingsError
 
 console = Console()
@@ -49,15 +48,12 @@ def load_registered_plugin(plugin_name: str) -> Any:
 
 def get_orchestrator(ctx: Any, plugin_name: str | None = None) -> Orchestrator:
     """Build an Orchestrator with the testbed that belongs to *plugin_name*."""
-    root = ctx.obj["root"]
-    plugin = load_registered_plugin(plugin_name) if plugin_name is not None else None
+    orchestrator = Orchestrator(project_root=ctx.obj["root"])
+    if plugin_name is None:
+        return orchestrator
+    plugin = load_registered_plugin(plugin_name)
     try:
-        if plugin is None:
-            return Orchestrator(project_root=root)
-        testbed = effective_testbed(plugin.plugin_root, plugin_name, root / "configs")
-        # By default it reads configs/testbed.yaml, which can be a broken file of another plugin.
-        orchestrator = Orchestrator(project_root=root, config_path=testbed or os.devnull)
-        orchestrator.config = orchestrator._config_nobody_chose = TestbedConfig(testbed)
+        orchestrator.use_testbed_of(plugin, plugin_name)
         return orchestrator
     except Exception as exc:
         # Only the kind and the place: the text of the error can quote a value of the file.
@@ -79,6 +75,10 @@ def exit_code(result: dict[str, Any]) -> int:
     return EXIT_FAILED if finished else EXIT_NOT_FINISHED
 
 
+def _end_like_ctrl_c(number: int, _frame: Any) -> None:
+    sys.exit(128 + number)
+
+
 def run_plugin_cases(
     ctx: Any,
     plugin_name: str,
@@ -89,6 +89,9 @@ def run_plugin_cases(
     stop_on_fail: bool = False,
 ) -> None:
     """Run plugin cases and end the process with the code :func:`exit_code` gives."""
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) is signal.SIG_DFL:  # under nohup SIGHUP stays ignored
+            signal.signal(number, _end_like_ctrl_c)
     try:
         orch = get_orchestrator(ctx, plugin_name)
         result = orch.run(

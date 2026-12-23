@@ -50,7 +50,8 @@ class HookResult:
 class IHook(Protocol):
     """Protocol for hook implementations."""
 
-    def __call__(self, ctx: HookContext, data: dict[str, Any]) -> HookResult: ...
+    def __call__(self, ctx: HookContext, data: dict[str, Any]) -> HookResult:
+        """Look at one point of the lifecycle; the result can stop the case."""
 
 
 # -- Hook policy configuration -----------------------------------------------

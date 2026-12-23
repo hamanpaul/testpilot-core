@@ -77,7 +77,7 @@ class Orchestrator:
     ) -> None:
         self.root = Path(project_root) if project_root is not None else Path.cwd()
         self.plugins_dir = Path(plugins_dir) if plugins_dir else self.root / DEFAULT_PLUGINS_DIR
-        self.config = TestbedConfig(config_path or self.root / DEFAULT_CONFIG_DIR / "testbed.yaml")
+        self.config = TestbedConfig(config_path)
         self._config_nobody_chose = self.config if config_path is None else None
         self.loader = PluginLoader(self.plugins_dir)
         self.runner_selector = RunnerSelector(self.plugins_dir)
@@ -244,6 +244,13 @@ class Orchestrator:
             stop_on_fail=stop_on_fail,
         )
 
+    def use_testbed_of(self, plugin: Any, plugin_name: str) -> None:
+        """Read the testbed that belongs to *plugin*, unless the caller named a file."""
+        if self.config is self._config_nobody_chose and getattr(plugin, "plugin_root", None):
+            configs = self.root / DEFAULT_CONFIG_DIR
+            self.config = TestbedConfig(effective_testbed(Path(plugin.plugin_root), plugin_name, configs))
+            self._config_nobody_chose = self.config
+
     def _run_round(
         self, plugin_name: str, case_ids: list[str] | None, index: int, provider_config: Any
     ) -> dict[str, Any]:
@@ -252,10 +259,7 @@ class Orchestrator:
         self._reset_run_state()
         self.agent = enabled_agent()
         plugin = self.loader.load(plugin_name)
-        if self.config is self._config_nobody_chose and getattr(plugin, "plugin_root", None):
-            configs = self.root / DEFAULT_CONFIG_DIR
-            self.config = TestbedConfig(effective_testbed(Path(plugin.plugin_root), plugin_name, configs))
-            self._config_nobody_chose = self.config
+        self.use_testbed_of(plugin, plugin_name)
         return run_loop.run(
             self, plugin_name, case_ids, provider_config, loaded_plugin=plugin, round_index=index
         )

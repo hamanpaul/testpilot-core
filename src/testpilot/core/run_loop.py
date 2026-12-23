@@ -226,7 +226,7 @@ def run(
     result = RunResult(
         cases=records, run_id=run_id, run_date=date.today(), plugin_name=plugin_name,
         artifact_dir=directory, agent_trace_dir=directory / "agent_trace", execution_policy=policy,
-        plugin_version=str(getattr(plugin, "version", "")), round=round_index, status=status,
+        plugin_version=record.get("provenance", {}).get("plugin", {}).get("version", ""), round=round_index, status=status,
         cases_count=len(prepared.cases), artifacts=dict(prepared.artifacts),
     )
     payload: dict[str, Any] = {}

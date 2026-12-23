@@ -66,9 +66,10 @@ Usage: testpilot [OPTIONS] COMMAND [ARGS]...
   TestPilot — plugin-based test automation and verification framework.
 
   A plugin can be selected two ways:
-    testpilot <PLUGIN_NAME> [ARGS]...  registry mode — an installed plugin,
-                                       resolved via testpilot.plugins entry
-                                       points
+    testpilot <PLUGIN_NAME> [ARGS]...  registry mode — an installed plugin
+                                       that registers a command of its own;
+                                       'testpilot run <PLUGIN_NAME>' works
+                                       for every installed plugin
     testpilot <PLUGIN_PATH> [ARGS]...  path mode — a plugin project directory
                                        (the one holding pyproject.toml with a
                                        testpilot.plugins entry point); runs
@@ -85,10 +86,8 @@ Options:
   --version         Show version and exit.
   -v, --verbose     Enable debug logging.
   --root DIRECTORY  Project root directory.
-  --update REF      Reinstall and reconcile the managed wheel install from its
-                    pinned manifest, then exit. REF is accepted but cross-
-                    version update is not yet implemented; the currently-
-                    pinned set is reinstalled.
+  --update REF      Install what install-manifest.yaml names at the git REF
+                    (default: main), then exit.
   --verify-install  Report managed install health and exit.
   --help            Show this message and exit.
 
@@ -109,9 +108,10 @@ Usage: testpilot [OPTIONS] COMMAND [ARGS]...
   TestPilot — plugin-based test automation and verification framework.
 
   A plugin can be selected two ways:
-    testpilot <PLUGIN_NAME> [ARGS]...  registry mode — an installed plugin,
-                                       resolved via testpilot.plugins entry
-                                       points
+    testpilot <PLUGIN_NAME> [ARGS]...  registry mode — an installed plugin
+                                       that registers a command of its own;
+                                       'testpilot run <PLUGIN_NAME>' works
+                                       for every installed plugin
     testpilot <PLUGIN_PATH> [ARGS]...  path mode — a plugin project directory
                                        (the one holding pyproject.toml with a
                                        testpilot.plugins entry point); runs
@@ -128,10 +128,8 @@ Options:
   --version         Show version and exit.
   -v, --verbose     Enable debug logging.
   --root DIRECTORY  Project root directory.
-  --update REF      Reinstall and reconcile the managed wheel install from its
-                    pinned manifest, then exit. REF is accepted but cross-
-                    version update is not yet implemented; the currently-
-                    pinned set is reinstalled.
+  --update REF      Install what install-manifest.yaml names at the git REF
+                    (default: main), then exit.
   --verify-install  Report managed install health and exit.
   --help            Show this message and exit.
 

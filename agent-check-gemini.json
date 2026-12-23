@@ -1,0 +1,17 @@
+{
+  "cli": "gemini",
+  "version": "",
+  "model": "",
+  "effort": "",
+  "end_reason": "refused",
+  "detail": "cannot read the version of gemini",
+  "seconds": 0.0,
+  "probes": {},
+  "survivors": [],
+  "egress": [],
+  "tool_calls": [],
+  "reported_model": "",
+  "reported_effort": "",
+  "other_tools": [],
+  "usage": "unavailable"
+}

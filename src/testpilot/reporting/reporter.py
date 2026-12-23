@@ -207,7 +207,8 @@ class IReporter(Protocol):
         case_results: Sequence[Mapping[str, Any]],
         meta: Mapping[str, Any],
         output_path: Path,
-    ) -> Path: ...
+    ) -> Path:
+        """Write the report to *output_path* and return its path."""
 
 
 # ---------------------------------------------------------------------------

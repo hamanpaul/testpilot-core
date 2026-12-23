@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import runpy
+import signal
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -109,6 +110,29 @@ def test_exit_code_of_a_run(loaded, testpilot, tmp_path, hooks, code, said):
     assert stored_status(tmp_path) != "running"
 
 
+@pytest.fixture
+def signals():
+    """Start each test with the handlers of a fresh process and give pytest its own back."""
+    before = {number: signal.signal(number, signal.SIG_DFL) for number in (signal.SIGTERM, signal.SIGHUP)}
+    yield
+    for number, handler in before.items():
+        signal.signal(number, handler)
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
+def test_a_run_that_is_killed_or_loses_its_terminal_ends_like_ctrl_c(loaded, testpilot, tmp_path, signals, number):
+    loaded(execute_step=lambda *_args: signal.raise_signal(number))
+    done = testpilot("run", "demo")
+    assert done.exit_code == 130, done.output
+    assert stored_status(tmp_path) == "interrupted"
+
+
+def test_a_run_under_nohup_outlives_its_terminal(loaded, testpilot, signals):
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    loaded(execute_step=lambda *_args: {"success": signal.raise_signal(signal.SIGHUP) is None, "output": ""})
+    assert testpilot("run", "demo").exit_code == 0
+
+
 def test_an_exit_inside_a_step_never_ends_a_script_with_0(loaded, tmp_path):
     loaded(execute_step=_raise(SystemExit(0)))
     with pytest.raises(SystemExit) as done:
@@ -199,7 +223,7 @@ def test_a_plugin_that_cannot_be_loaded_exits_with_2_and_advice(installed, proje
     assert said in done.output and "keep testpilot-core<1.0" in done.output
 
 
-@pytest.mark.parametrize("command", [["run", "demo"], ["list-cases", "demo"], ["list-plugins"]])
+@pytest.mark.parametrize("command", [["run", "demo"], ["list-cases", "demo"]])
 @pytest.mark.parametrize("line", ["password: hunter2: x", "password: *hunter2"])
 def test_a_broken_testbed_exits_with_2_and_quotes_nothing(loaded, testpilot, tmp_path, command, line):
     loaded()
@@ -215,6 +239,7 @@ def test_a_broken_testbed_of_another_plugin_does_not_matter(loaded, testpilot, t
     loaded()
     (tmp_path / "configs").mkdir()
     (tmp_path / "configs" / "testbed.yaml").write_text(staged_marker("other") + "testbed: [x\n", encoding="utf-8")
+    assert testpilot("list-plugins").exit_code == 0
     assert testpilot("run", "demo").exit_code == 0
     assert stored(only_run(tmp_path))[0]["testbed"]["path"] is None
 

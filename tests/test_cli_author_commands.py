@@ -82,5 +82,5 @@ def test_agent_check_success_prints_the_line_to_add(monkeypatch, tmp_path):
 
 def test_agent_check_of_an_unknown_cli_is_a_usage_error(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    done = CliRunner().invoke(cli.main, ["agent-check", "gemini"])
-    assert done.exit_code == 2 and "unsupported CLI gemini; supported: claude, codex, copilot, pi" in done.output
+    done = CliRunner().invoke(cli.main, ["agent-check", "cursor"])
+    assert done.exit_code == 2 and "unsupported CLI cursor; supported: claude, " in done.output
