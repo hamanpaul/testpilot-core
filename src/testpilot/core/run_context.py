@@ -114,7 +114,7 @@ class RunContext:
         self.artifact_dir = artifact_dir
         self.cases = cases
         self.records: list[CaseRunRecord] = []
-        self.rows: list[dict[str, Any]] = []
+        self._rows: list[dict[str, Any]] = []
         self.abort: dict[str, Any] | None = None
         self._execute = execute
         self._selected = {str(case.get("id", "?")): case for case in cases}
@@ -207,7 +207,7 @@ class RunContext:
             with (self.artifact_dir / RESULTS_FILE).open("a", encoding="utf-8", errors="backslashreplace") as stream:
                 stream.write(json.dumps(row, ensure_ascii=False) + "\n")
             self.records.append(record)
-            self.rows.append(row)
+            self._rows.append(row)
         finally:
             if retry.abort_run:
                 self.stop(retry.abort_reason, case_id)
