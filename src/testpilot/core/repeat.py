@@ -46,16 +46,18 @@ def run_rounds(
     summary: dict[str, Any] = {
         "plugin_name": plugin_name, "run_id": "", "status": "running", "overall": "FAIL", "reason": "",
         "started_at": now_iso(), "finished_at": "", "round_counts": counts, "unfinished_case_ids": [],
+        "same_source": True,
     }
     directory: Path | None = None
     error: BaseException | None = None
-    index, stop = 0, ""
+    index, stop, cases = 0, "", None
     while not stop:
         index += 1
         try:
             payload = run_round(index)
         except BaseException as exc:
-            error, payload = exc, getattr(exc, "run_payload", {"status": "error", "overall": "FAIL"})
+            ended = "error" if isinstance(exc, Exception) else "interrupted"
+            error, payload = exc, getattr(exc, "run_payload", {"status": ended, "overall": "FAIL"})
         status = payload["status"]
         done = [{**row, "run_id": payload["run_id"]} for row in payload.get("results", [])]
         kind = round_class(done, payload["overall"] == "PASS")
@@ -76,6 +78,11 @@ def run_rounds(
             summary["run_id"] = directory.name
         names = [*summary["unfinished_case_ids"], *payload.get("unfinished_case_ids", [])]
         summary["unfinished_case_ids"] = list(dict.fromkeys(names))
+        source = payload.get("provenance") or {}
+        cases = source.get("cases") if index == 1 else cases
+        # A recorded hash is always that of the code this process loaded; only these lists show an edit.
+        edited = [source.get(name, {}).get("changed_during_run") for name in ("core", "plugin")]
+        summary["same_source"] &= edited == [[], []] and source["cases"] == cases
         if stop:
             summary.update(
                 finished_at=now_iso(), reason=stop,

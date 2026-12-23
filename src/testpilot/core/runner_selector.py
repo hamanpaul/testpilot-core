@@ -31,6 +31,12 @@ DEFAULT_EXECUTION_POLICY: dict[str, Any] = {
 }
 
 
+def section(config: dict[str, Any], name: str) -> dict[str, Any]:
+    """A nested mapping of agent-config.yaml; empty when it is missing or something else."""
+    value = config.get(name)
+    return value if isinstance(value, dict) else {}
+
+
 class RunnerSelector:
     """Resolve agent-config, build execution policy, and select runner per case."""
 
@@ -56,20 +62,10 @@ class RunnerSelector:
     # -- execution policy -------------------------------------------------------
 
     def build_execution_policy(self, agent_config: dict[str, Any]) -> dict[str, Any]:
-        execution = agent_config.get("execution")
-        if not isinstance(execution, dict):
-            execution = {}
-
-        retry = execution.get("retry")
-        if not isinstance(retry, dict):
-            retry = {}
-
-        timeout = execution.get("timeout")
-        if not isinstance(timeout, dict):
-            timeout = {}
-
+        execution = section(agent_config, "execution")
+        retry, timeout = section(execution, "retry"), section(execution, "timeout")
         defaults = DEFAULT_EXECUTION_POLICY
-        policy = {
+        return {
             "scope": str(execution.get("scope", defaults["scope"])),
             "mode": str(execution.get("mode", defaults["mode"])),
             "max_concurrency": max(1, safe_int(execution.get("max_concurrency"), 1)),
@@ -87,5 +83,3 @@ class RunnerSelector:
                 "max_seconds": max(1.0, safe_float(timeout.get("max_seconds"), 900.0)),
             },
         }
-
-        return policy

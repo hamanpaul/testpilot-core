@@ -14,14 +14,11 @@ from __future__ import annotations
 import logging
 import math
 from pathlib import Path
-from typing import Any, Literal, TypeVar
+from typing import Any
 
 from testpilot.core.case_utils import (
-    case_aliases as _case_aliases,
-    case_matches_requested_ids as _case_matches_requested_ids,
     safe_float as _safe_float,
     safe_int as _safe_int,
-    sanitize_case_id as _sanitize_case_id,
 )
 from testpilot.core.execution_engine import ExecutionEngine
 from testpilot.core.advisory import AdvisoryCollector
@@ -36,6 +33,7 @@ from testpilot.core.usage_ledger import UsageLedger
 from testpilot.core.runner_selector import (
     DEFAULT_EXECUTION_POLICY,
     RunnerSelector,
+    section,
 )
 from testpilot.core.testbed_bootstrap import effective_testbed
 from testpilot.core.testbed_config import TestbedConfig
@@ -51,33 +49,17 @@ DEFAULT_CONFIG_DIR = "configs"
 # Re-export for backward compatibility
 __all__ = ["Orchestrator", "DEFAULT_EXECUTION_POLICY"]
 
-T = TypeVar("T")
-
 
 class AgentCallSkipped(RuntimeError):
-    def __init__(self, reason: Literal["no_agent", "circuit_breaker"]):
-        super().__init__(reason)
-        self.reason = reason
+    """The agent already failed in this run, so it is not asked again."""
 
 
 class AgentProviderCallError(RuntimeError):
     """Provider/SDK/session failure that opens the run circuit."""
 
-    def __init__(self, error_type: str):
-        super().__init__(error_type)
-        self.error_type = error_type
-
 
 class AgentResponseValidationError(ValueError):
     """Purpose-schema rejection that leaves the provider circuit closed."""
-
-    def __init__(self, error_type: str):
-        super().__init__(error_type)
-        self.error_type = error_type
-
-
-class AgentRequestValidationError(ValueError):
-    """Local request validation failure before any provider interaction."""
 
 
 class Orchestrator:
@@ -100,14 +82,6 @@ class Orchestrator:
         self.loader = PluginLoader(self.plugins_dir)
         self.runner_selector = RunnerSelector(self.plugins_dir)
         self.execution_engine = ExecutionEngine(self.config)
-        # Loud surfacing (#16): track general SDK session foundation failures at
-        # run scope. Current remediation policy may still use an independent,
-        # tool-denied tier-2 one-shot session (#4).
-        self.agent_session_degraded: dict[str, Any] = {"degraded": False, "reason": ""}
-        self.usage_ledger = UsageLedger()
-        self.agent_circuit_open = False
-        self.agent_circuit_error_type = ""
-        self.agent_recovery_support: dict[str, Any] = {}
         self._reset_run_state()
 
     def _reset_run_state(self) -> None:
@@ -117,12 +91,10 @@ class Orchestrator:
         without this reset a reused Orchestrator instance would leak a prior
         run's degraded status into the next run's payload.
         """
-        self.agent_session_degraded = {"degraded": False, "reason": ""}
+        self.agent_session_degraded: dict[str, Any] = {"degraded": False, "reason": ""}
         self.usage_ledger = UsageLedger()
         self.agent_circuit_open = False
-        self.agent_circuit_error_type = ""
-        self.agent_recovery_support = {}
-
+        self.agent_recovery_support: dict[str, Any] = {}
 
     def _build_execution_engine(
         self,
@@ -142,29 +114,17 @@ class Orchestrator:
         dispatcher.register("on_failure", advisory_handler)
         dispatcher.register("post_case", advisory_handler)
 
-        remediation_policy = agent_config.get("remediation", {})
-        if not isinstance(remediation_policy, dict):
-            remediation_policy = {}
-        raw_tier2_policy = remediation_policy.get("tier2", {})
-        tier2_policy = (
-            dict(raw_tier2_policy)
-            if isinstance(raw_tier2_policy, dict)
-            else {}
-        )
+        remediation_policy = section(agent_config, "remediation")
+        tier2_policy = dict(section(remediation_policy, "tier2"))
         timeout_seconds, timeout_warning = self._normalize_tier2_timeout_seconds(
             tier2_policy.get("timeout_seconds", 60.0)
         )
         tier2_policy["timeout_seconds"] = timeout_seconds
         if timeout_warning:
             tier2_policy["_warnings"] = [timeout_warning]
-        if tier2_policy:
-            remediation_policy = dict(remediation_policy)
-            remediation_policy["tier2"] = tier2_policy
+        remediation_policy = {**remediation_policy, "tier2": tier2_policy}
         support = tier2_support(plugin, remediation_policy)
-        support_map = getattr(self, "agent_recovery_support", None)
-        if support_map is None:
-            support_map = self.agent_recovery_support = {}
-        support_map[case_id] = support
+        self.agent_recovery_support[case_id] = support
         tier2_requester = None
         adapter = getattr(self, "agent_adapter", None)
         if support.supported and adapter is not None:
@@ -209,27 +169,11 @@ class Orchestrator:
 
     @staticmethod
     def _normalize_tier2_timeout_seconds(value: Any) -> tuple[float, str]:
-        default_timeout = 60.0
-        try:
-            normalized = float(value)
-        except (TypeError, ValueError):
-            return (
-                default_timeout,
-                "tier2.timeout_seconds invalid; using default 60.0",
-            )
-        if not math.isfinite(normalized) or normalized <= 0:
-            return (
-                default_timeout,
-                "tier2.timeout_seconds invalid; using default 60.0",
-            )
+        normalized = _safe_float(value, 0.0)
+        if not 0 < normalized < math.inf:
+            return 60.0, "tier2.timeout_seconds invalid; using default 60.0"
         if normalized > 600.0:
-            return (
-                float(600.0),
-                (
-                    "tier2.timeout_seconds exceeded one-shot limit; "
-                    f"clamped to {float(600.0):.1f}"
-                ),
-            )
+            return 600.0, "tier2.timeout_seconds exceeded one-shot limit; clamped to 600.0"
         return normalized, ""
 
     # -- discovery -------------------------------------------------------------
@@ -254,22 +198,6 @@ class Orchestrator:
     @staticmethod
     def _safe_float(value: Any, default: float) -> float:
         return _safe_float(value, default)
-
-    @staticmethod
-    def _sanitize_case_id(case_id: str) -> str:
-        return _sanitize_case_id(case_id)
-
-    @staticmethod
-    def _case_aliases(case: dict[str, Any]) -> list[str]:
-        return _case_aliases(case)
-
-    @classmethod
-    def _case_matches_requested_ids(
-        cls,
-        case: dict[str, Any],
-        requested_ids: set[str],
-    ) -> bool:
-        return _case_matches_requested_ids(case, requested_ids)
 
     # -- execution delegates (backward compat) ---------------------------------
 
@@ -328,11 +256,6 @@ class Orchestrator:
             configs = self.root / DEFAULT_CONFIG_DIR
             self.config = TestbedConfig(effective_testbed(Path(plugin.plugin_root), plugin_name, configs))
             self._config_nobody_chose = self.config
-        bound = run_loop.bind(plugin, self)
-        runner = getattr(plugin, "create_runner", lambda: None)() if bound else None
-        if bound and runner is None:
-            plugin.create_reporter()  # existing tests pin this early call and the second load below
         return run_loop.run(
-            self, plugin_name, case_ids, provider_config,
-            prebound_plugin=plugin, bound=bound, runner=runner, round_index=index,
+            self, plugin_name, case_ids, provider_config, loaded_plugin=plugin, round_index=index
         )

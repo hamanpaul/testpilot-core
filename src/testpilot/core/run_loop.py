@@ -77,6 +77,8 @@ def _check_cases(plugin: Any, cases: list[dict[str, Any]]) -> None:
         if not case_id:
             raise PluginContractError("a selected case has no id")
         name = sanitize_case_id(case_id)
+        if name in (".", "..") or len(f"{name}.json.part") > 255:
+            raise PluginContractError(f"case id {case_id!r} cannot be a file name")
         if name in seen:
             raise PluginContractError(f"case ids {seen[name]!r} and {case_id!r} give the same file name")
         seen[name] = case_id
@@ -119,17 +121,16 @@ def run(
     case_ids: list[str] | None = None,
     provider_config: dict[str, Any] | None = None,
     *,
-    prebound_plugin: Any = None,
-    bound: bool = True,
-    runner: Any = None,
+    loaded_plugin: Any = None,
     round_index: int = 1,
 ) -> dict[str, Any]:
     """Run one round and return its payload.
 
     A plugin-owned runner decides order and extra work, but only ``RunContext`` keeps
-    results, so the outcome never depends on what the runner returns.
+    results, so the outcome never depends on what the runner returns. Only a plugin handed
+    in as *loaded_plugin* is asked for a runner.
     """
-    plugin = prebound_plugin if runner is not None or not bound else orchestrator.loader.load(plugin_name)
+    plugin = orchestrator.loader.load(plugin_name) if loaded_plugin is None else loaded_plugin
     root, topology = getattr(orchestrator, "root", None), getattr(orchestrator, "config", None)
     run_id, directory = _new_run_directory(orchestrator, plugin_name)
     record: dict[str, Any] = {
@@ -140,19 +141,25 @@ def run(
     }
     write_json(directory / "run.json", record)
 
+    runner = None
     context: RunContext | None = None
     provenance: Provenance | None = None
     prepared, policy = PreparedRun(cases=[], artifacts={}), {}
     status, reason, error = "ok", "", None
     try:
-        if plugin is prebound_plugin:
-            if bound and runner is None:
-                _optional(plugin, "bind_project_root", root)
-        else:
-            bound = bind(plugin, orchestrator)
         distribution = getattr(orchestrator.loader, "distribution_of", lambda _name: None)(plugin_name)
         provenance = Provenance(plugin, distribution)
         record["testbed"] = testbed_record(topology, plugin, root)
+        bound = bind(plugin, orchestrator)
+        if bound and loaded_plugin is not None:
+            runner = _optional(plugin, "create_runner")
+            if runner is None:
+                plugin.create_reporter()  # existing tests pin this early call and the second load below
+                plugin = orchestrator.loader.load(plugin_name)
+                if plugin is loaded_plugin:
+                    _optional(plugin, "bind_project_root", root)
+                else:
+                    bound = bind(plugin, orchestrator)
         if not bound:
             raise RunAborted("testbed_config_binding_failed")
         given = plugin.prepare_run(case_ids)
@@ -207,7 +214,7 @@ def run(
         status, reason = "aborted", context.abort["reason"]
 
     records = context.records if context is not None else []
-    rows = context.rows if context is not None else []
+    rows = context._rows if context is not None else []
     passed = status == "ok" and not reason and all(row["result"] == "Pass" for row in rows)
     record.update(
         status=status, overall="PASS" if passed else "FAIL", reason=reason, finished_at=now_iso(),
@@ -232,11 +239,12 @@ def run(
         payload.update(run_abort=abort, run_abort_path=str(directory / "run-abort.json"))
         result.artifacts["run_abort"] = abort
 
+    write_json(directory / "run.json", record)  # Ctrl-C while a report is written must not leave "running"
     payload.update(_write_reports(plugin, result, record, rows, plugin_reporter=error is None and context is not None))
-    write_json(directory / "run.json", record)
     payload.update(
         {key: record[key] for key in ("run_id", "plugin_name", "round", "status", "overall", "reason", "unfinished_case_ids")},
         plugin=plugin_name, cases_count=len(prepared.cases), results=rows, artifact_dir=str(directory),
+        provenance=record.get("provenance"),
         **({"report_error": record["report_error"]} if "report_error" in record else {}),
     )
     _attach_agent_accounts(orchestrator, result, payload, error)
@@ -266,6 +274,7 @@ def _write_reports(
     record["report"] = path.name
     if problem:
         record["report_error"] = problem
+    write_json(result.artifact_dir / "run.json", record)
     return {"report_path": str(path)}
 
 
