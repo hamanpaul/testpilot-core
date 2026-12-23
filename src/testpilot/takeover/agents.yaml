@@ -1,7 +1,8 @@
 # One entry per supported CLI. A new model is a change here, not in code.
 #
+# effort:     the highest the model takes; empty when the CLI has no such option
 # reports:    how the CLI's own output names that model (prefix); empty when it does not say
-# expires:    where the credential file keeps its expiry; empty when it has none
+# expires:    where the credential file keeps its expiry; empty when it has none or it is not known
 # qualified:  "<version> <model> <effort>" that passed `testpilot agent-check`; anything else is refused
 claude:
   model: fable
@@ -34,4 +35,28 @@ pi:
   hosts: [api.anthropic.com]
   credential: .pi/agent/auth.json
   expires: anthropic.expires
+  qualified: []
+gemini:
+  model: gemini-3.1-pro-preview
+  effort: ""
+  reports: gemini-3.1-pro
+  hosts: [cloudcode-pa.googleapis.com]
+  credential: .gemini/oauth_creds.json
+  expires: expiry_date
+  qualified: []
+grok:
+  model: grok-4.7
+  effort: xhigh
+  reports: grok-4.7
+  hosts: [cli-chat-proxy.grok.com]
+  credential: .grok/auth.json
+  expires: ""
+  qualified: []
+agy:
+  model: gemini-4-neon
+  effort: xhigh
+  reports: gemini-4-neon
+  hosts: [cloudcode-pa.googleapis.com]
+  credential: .gemini/antigravity-cli/antigravity-oauth-token
+  expires: token.expiry
   qualified: []
