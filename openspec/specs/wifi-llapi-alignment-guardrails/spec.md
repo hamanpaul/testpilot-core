@@ -1,3 +1,9 @@
+# wifi-llapi-alignment-guardrails Specification
+
+## Purpose
+
+定義 wifi_llapi 執行期對齊案例名稱與範本列時的比對規則與保護條件。
+
 ## Requirements
 
 ### Requirement: Runtime alignment SHALL extract comparison tokens from structured display names

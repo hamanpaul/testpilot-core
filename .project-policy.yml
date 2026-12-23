@@ -4,11 +4,11 @@ policy_profile: flat
 policy_version: "1.0.17"
 preflight:
   steps:
-    # 註：openspec gate 暫不宣告——本 repo 現有 4 個 spec（audit-mode、
-    # plugin-entry-points-discovery、plugin-runner-reporter-separation、
-    # wifi-llapi-alignment-guardrails）缺 `#### Scenario:` 區塊而驗證失敗，
-    # 早於本次升級存在（未修改的 main 上結果相同：17 passed / 4 failed）。
-    # 補齊後再把此步驟加回。
+    - name: openspec
+      kind: validation
+      argv: ["openspec", "validate", "--all"]
+      when_path_exists: "openspec"
+      timeout_seconds: 300
     - name: tests
       kind: tests
       argv: [".venv/bin/python", "-m", "pytest", "-q", "tests"]

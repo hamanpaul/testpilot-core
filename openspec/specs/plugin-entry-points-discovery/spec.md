@@ -1,4 +1,10 @@
-## ADDED Requirements
+# plugin-entry-points-discovery Specification
+
+## Purpose
+
+定義 testpilot 如何經 Python entry points 發現與載入 plugin，讓已安裝的 plugin 不需改動 core 就能使用。
+
+## Requirements
 
 ### Requirement: plugin 經 entry_points 被發現與載入
 testpilot SHALL 經 Python `entry_points`(group `testpilot.plugins`)發現與載入 plugin。`PluginLoader.discover()` SHALL 回傳該 group 下所有 entry_point 名稱;`PluginLoader.load(name)` SHALL 以對應 entry_point 的 `.load()` 取得 `PluginBase` 子類並實例化。系統 MUST NOT 以掃目錄或 sys.path 插入方式發現/載入 plugin。repo 內的 `plugins/_template` 僅為 scaffold,除非有套件明確把它註冊成 `testpilot.plugins` entry point,否則 MUST NOT 被發現。

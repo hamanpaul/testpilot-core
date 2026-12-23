@@ -1,4 +1,10 @@
-## ADDED Requirements
+# audit-mode Specification
+
+## Purpose
+
+定義 `testpilot audit` 子指令群組的行為：校驗案例 YAML 的來源、紀錄與修改界線，並與 `testpilot run` 完全分流。
+
+## Requirements
 
 ### Requirement: Audit subcommand 群組
 
