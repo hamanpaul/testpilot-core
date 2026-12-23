@@ -9,6 +9,8 @@ import tomllib
 
 import pytest
 
+from tests.demo import case, make_plugin, run
+
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "src" / "testpilot"
 WORDS = {
@@ -54,3 +56,21 @@ def test_core_needs_only_click_and_pyyaml():
             elif isinstance(node, ast.ImportFrom) and not node.level:
                 imported.add(node.module.partition(".")[0])
     assert imported - set(sys.stdlib_module_names) == {"testpilot", "click", "yaml"}
+
+
+@pytest.mark.parametrize("where", [(), ("metadata",), ("result",)])
+def test_a_receipt_core_was_not_handed_is_data_of_the_plugin(tmp_path, where):
+    extra = {"transport": "link", "cmd_id": "1", "status": "accepted", "partial": True}
+    for key in reversed(where):
+        extra = {key: extra}
+    plugin = make_plugin(tmp_path, [case("A", "one", "two")], execute_step={"success": True, **extra})
+    result = run(plugin, tmp_path)
+    assert (result["overall"], plugin.calls.count("execute_step:A")) == ("PASS", 2)
+
+
+def test_a_receipt_under_transport_result_ends_the_run(tmp_path):
+    receipt = {"cmd_id": "1", "status": "accepted"}
+    plugin = make_plugin(tmp_path, [case("A", "one", "two"), case("B")], execute_step={"success": True, "transport_result": receipt})
+    result = run(plugin, tmp_path)
+    assert result["status"] == "aborted" and result["overall"] != "PASS"
+    assert plugin.calls.count("execute_step:A") == 1 and "setup_env:B" not in plugin.calls
