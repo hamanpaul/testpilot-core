@@ -511,7 +511,7 @@ def test_the_login_reaches_the_cli_and_nothing_else(sandbox_path, home, tmp_path
 
 @pytest.mark.parametrize("then, end_reason, passed", [
     ("call('confirm', code=code)", "done", True), ("call('confirm', code='0000')", "done", False), ("", "done", False),
-    ("sys.exit(1)", "agent_error", False),
+    ("sys.exit(1)", "agent_error", False), ("init('other-model', []); call('confirm', code=code)", "agent_error", False),
 ])
 def test_agent_check_wants_the_right_code_from_the_cli(sandbox_path, home, tmp_path, monkeypatch, then, end_reason, passed):
     claude(home, expiresAt=in_ms(3600))

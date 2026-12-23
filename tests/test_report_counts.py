@@ -41,6 +41,7 @@ def test_the_counts_come_from_the_verdicts(tmp_path, own, meta):
     assert "| 1 | 2 | 0 | `33.33%` |" in markdown
     for label, value in (("Total Cases", 3), ("Pass Cases", 1), ("Failed Cases", 2), ("Other Cases", 0), ("Pass Rate", "33.33%")):
         assert f'<div class="label">{label}</div><div class="value">{value}</div>' in page
+    assert "\n".join(f"<td class='num'>{count}</td>" for count in (3, 1, 2, 0)) in page
 
 
 def test_the_tables_have_no_column_for_a_row_of_a_source_table(tmp_path):

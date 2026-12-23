@@ -87,7 +87,11 @@ def test_every_probe_tells_an_open_sandbox_from_a_closed_one(tmp_path, monkeypat
                 "marker": marker, "unix_canary": unix(allow, "\0" + marker), "tcp_canary": tcp.getsockname()[1],
                 "hidden": [str(tmp_path)], "env": [], "mounts": [], "egress": "\0" + marker,
             }
-            asleep = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()", marker], stdin=subprocess.PIPE)
+            asleep = subprocess.Popen(
+                [sys.executable, "-c", "import sys; print(flush=True); sys.stdin.read()", marker],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            )
+            asleep.stdout.readline()  # before that, /proc may not show its command line yet
             monkeypatch.setattr(inside, "creatable", lambda family: family == 40)
             report = run_probe(monkeypatch, plan, SimpleNamespace(unshare=lambda _flags: 0, syscall=lambda *_: 5))
             asleep.communicate()

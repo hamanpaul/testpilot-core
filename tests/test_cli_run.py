@@ -180,6 +180,15 @@ def test_wrong_use_exits_with_2(loaded, testpilot, args, said):
     assert done.exit_code == 2 and said in done.output
 
 
+def test_an_agents_file_that_cannot_be_used_exits_with_2(loaded, testpilot, tmp_path, monkeypatch):
+    plugin = loaded()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    (tmp_path / "testpilot").mkdir()
+    (tmp_path / "testpilot" / "agents.yaml").write_text("use: cursor", encoding="utf-8")
+    done = testpilot("run", "demo")
+    assert (done.exit_code, "unsupported CLI cursor" in done.output, plugin.calls) == (2, True, [])
+
+
 def test_only_the_named_cases_run(loaded, testpilot, tmp_path):
     loaded([case("A"), case("B"), case("C")])
     assert testpilot("run", "demo", "--case", "A", "--case", "C").exit_code == 0

@@ -180,6 +180,20 @@ def test_a_step_that_breaks_the_contract_keeps_its_command(tmp_path):
     assert (attempt["commands"], attempt["outputs"]) == (["x"], [""])
 
 
+@pytest.mark.parametrize("word, result_type", [
+    ("environment", "FailEnv"), ("session", "FailEnv"), ("configuration", "FailConfig"), ("config", "FailConfig"),
+    ("test", "FailTest"), ("semantic", "FailTest"), ("other", "Inconclusive"),
+    ("", "FailEnv"), ("inconclusive", "FailEnv"),  # no category: the type of the phase
+])
+def test_every_category_word_of_an_old_style_failure_has_its_type(tmp_path, word, result_type):
+    def verify(c, _topology):
+        c["_last_failure"] = {"case_id": c["id"], "attempt_index": c["_attempt_index"], "category": word}
+        return False
+
+    run(make_plugin(tmp_path, [case("A")], verify_env=verify), tmp_path)
+    assert stored(only_run(tmp_path))[1][0]["result_type"] == result_type
+
+
 # -- unknown outcome ----------------------------------------------------------
 
 
@@ -393,6 +407,7 @@ def test_only_verify_env_decides_after_an_agent_and_the_case_keeps_its_mark(tmp_
     result = _attempt(plugin, _repair())
     assert (result.verdict, result.diagnostic_status, result.comment) == (second is True, result_type, comment)
     assert result.attempts[0]["agent"] == {"cli": "x", "end_reason": "done", "recovered": second is True}
+    assert result.failure_snapshot is None or not result.verdict
     assert ("execute_step:A" in plugin.calls) is (second is True)
 
 

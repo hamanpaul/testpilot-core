@@ -91,17 +91,22 @@ def test_a_recorded_result_says_who_made_it(tmp_path):
     def runner(context):
         context.record("A", passed=False, duration_seconds=2, comment="measured outside")
         context.record("B", passed=True)
+        context.record("C", passed=False, result_type="FailEnv")
 
-    run(make_plugin(tmp_path, runner=runner), tmp_path)
+    run(make_plugin(tmp_path, [case("A"), case("B"), case("C")], runner=runner), tmp_path)
     folder = only_run(tmp_path)
-    first, second = stored(folder)[1]
+    first, second, third = stored(folder)[1]
     assert first == {
         "case_id": "A", "round": 1, "result": "Fail", "result_type": "FailTest", "duration_seconds": 2.0,
         "attempts_used": 1, "comment": "measured outside", "source": "plugin_runner", "agent": "",
     }
     assert (second["result"], second["result_type"]) == ("Pass", "")
-    trace = json.loads((folder / "agent_trace" / "A.json").read_text(encoding="utf-8"))
-    assert trace["final"] == {"status": "Fail", "comment": "measured outside"}
+    assert (third["result"], third["result_type"]) == ("Fail", "FailEnv")
+    traces = [json.loads((folder / "agent_trace" / f"{name}.json").read_text(encoding="utf-8")) for name in "AB"]
+    assert [(trace["attempts"], trace["final"]) for trace in traces] == [
+        ([{"attempt": 1, "verdict": False, "comment": "measured outside"}], {"status": "Fail", "comment": "measured outside"}),
+        ([{"attempt": 1, "verdict": True, "comment": ""}], {"status": "Pass", "comment": ""}),
+    ]
 
 
 def test_a_case_id_may_be_a_number(tmp_path):

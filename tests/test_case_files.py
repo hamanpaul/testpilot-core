@@ -69,6 +69,14 @@ def test_a_case_says_what_is_wrong_and_where(change, message):
         validate_case({**good, **change}, "a.yaml")
 
 
+@pytest.mark.parametrize("key", ["id", "name", "steps", "pass_criteria"])
+def test_a_case_without_a_required_key_is_refused(key):
+    case = {"id": "a", "name": "a", "steps": [STEP], "pass_criteria": ["x"]}
+    del case[key]
+    with pytest.raises(CaseValidationError, match=f"^a.yaml: missing required keys: {{'{key}'}}$"):
+        validate_case(case, "a.yaml")
+
+
 @pytest.mark.parametrize("check, value, clean", [
     (require_non_empty_string, " x ", "x"),
     (validate_string_list, [" x ", "y"], ["x", "y"]),

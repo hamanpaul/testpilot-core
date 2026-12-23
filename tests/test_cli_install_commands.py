@@ -128,13 +128,14 @@ def test_the_file_in_the_wheel_wins_over_a_checkout(tmp_path, monkeypatch):
 # --- --verify-install -------------------------------------------------------
 
 
-def test_verify_install_lists_core_and_plugins(home, installed):  # noqa: F811
+def test_verify_install_lists_core_and_plugins(home, tmp_path, installed):  # noqa: F811
     installed()
+    _script(tmp_path / "bin" / "testpilot", f'exec "{home}/.venv/bin/testpilot" "$@"')
     done = testpilot("--verify-install")
     assert done.exit_code == 0, done.output
     assert "OK plugin: demo 1.2.3 (api 2.0)" in done.output
     assert done.output.startswith("OK core: ") and done.output.endswith("verify-install: all checks passed\n")
-    assert "WARN testpilot importable" not in done.output
+    assert "WARN testpilot importable" not in done.output and "WARN wrapper" not in done.output
 
 
 @pytest.mark.parametrize("source, said", [
@@ -210,6 +211,12 @@ def test_verify_install_of_a_broken_checkout_fails(checkout, tmp_path, file, tex
     (tmp_path / file).write_text(text, encoding="utf-8")
     done = testpilot("--verify-install")
     assert done.exit_code == 1 and said in done.output
+
+
+def test_verify_install_of_a_checkout_without_its_command_fails(checkout, home):
+    (home / ".venv" / "bin" / "testpilot").unlink()
+    done = testpilot("--verify-install")
+    assert done.exit_code == 1 and "FAIL console_script not found" in done.output
 
 
 # --- install-migrate, install-doctor ----------------------------------------

@@ -152,7 +152,8 @@ def test_the_reason_of_bwrap_is_in_the_message(bwrap, tmp_path, monkeypatch, pla
 
 def test_a_sandbox_that_cannot_be_set_up_says_why(bwrap, tmp_path, plant):
     plant(add("--ro-bind", "/no/such/file", "/opt/x"))
-    assert refusal(tmp_path) == "probe not blocked: no report: bwrap: Can't find source path /no/such/file: No such file or directory"
+    # Core looks at bwrap's child before or after it has failed, so the first part can differ.
+    assert refusal(tmp_path).endswith(": bwrap: Can't find source path /no/such/file: No such file or directory")
 
 
 @pytest.mark.parametrize("child, stage", [(999_999_999, "the sandbox did not start"), (1, "probe not blocked: no report")])
@@ -196,10 +197,12 @@ def test_devices_sockets_and_core_are_out_of_reach(bwrap, tmp_path):
             "environment": "'PYTEST_CURRENT_TEST' in os.environ",
             "home": "os.listdir(os.environ['HOME'])",
             "user": "os.environ['USER']",
+            "terminal_of_the_operator": "os.getsid(0) == 0",  # 0: a session outside, with its /dev/tty
         }, hidden_paths=[case_file])
     assert facts == {
         "devices": ["tty"], "unix": errno.ENOENT, "tcp": errno.ECONNREFUSED, "outside": errno.ENETUNREACH, "visible": [],
         "processes": True, "environment": False, "home": [], "user": "agent",
+        "terminal_of_the_operator": False,
     }
 
 
