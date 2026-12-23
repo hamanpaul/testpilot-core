@@ -20,6 +20,7 @@ import tomllib
 from typing import Any
 
 from testpilot.core.plugin_base import PluginBase
+from testpilot.core.plugin_loader import OLDER_SDK_HINT, _check_api_compat, incompatible_import
 
 log = logging.getLogger(__name__)
 
@@ -33,14 +34,7 @@ class PluginProjectError(Exception):
 
 def resolve_project_root(path: str | Path) -> Path:
     """Normalize *path* to an existing plugin-project directory."""
-    candidate = Path(path).expanduser()
-    if not candidate.is_absolute():
-        candidate = Path.cwd() / candidate
-    try:
-        candidate = candidate.resolve()
-    except OSError as exc:  # pragma: no cover - defensive
-        raise PluginProjectError(f"plugin project path not found: {path} ({exc})") from exc
-
+    candidate = Path(path).expanduser().resolve()
     if not candidate.exists():
         raise PluginProjectError(f"plugin project path not found: {path}")
     if not candidate.is_dir():
@@ -67,13 +61,11 @@ def read_project_entry_points(project_root: Path) -> dict[str, str]:
     )
     entry_points: dict[str, str] = {}
     for raw_name, raw_value in declared.items() if isinstance(declared, dict) else []:
-        if not isinstance(raw_name, str) or not isinstance(raw_value, str):
-            continue
         # Normalize once, then filter on the normalized form: filtering the raw
         # key while storing the stripped one let a padded key like " _hidden"
         # slip past the reserved-name check and land as "_hidden".
         name = raw_name.strip()
-        value = raw_value.strip()
+        value = str(raw_value).strip()
         if not name or not value or name.startswith("_"):
             continue
         entry_points[name] = value
@@ -85,7 +77,7 @@ def read_project_entry_points(project_root: Path) -> dict[str, str]:
     return entry_points
 
 
-def _import_from_project(module_name: str, project_root: Path) -> Any:
+def _import_from_project(name: str, module_name: str, project_root: Path) -> Any:
     """Import *module_name* so that the copy under *project_root* wins.
 
     Prepending the project to ``sys.path`` is not sufficient on its own: if the
@@ -97,30 +89,21 @@ def _import_from_project(module_name: str, project_root: Path) -> Any:
     project root before it is used.
     """
     root_text = str(project_root)
-    if sys.path and sys.path[0] == root_text:
-        pass
-    else:
-        while root_text in sys.path:
-            sys.path.remove(root_text)
-        sys.path.insert(0, root_text)
+    sys.path[:] = [root_text, *(entry for entry in sys.path if entry != root_text)]
 
     top_level = module_name.split(".")[0]
     cached = sys.modules.get(top_level)
     if cached is not None and not _module_is_under(cached, project_root):
-        for name in [
-            name
-            for name in sys.modules
-            if name == top_level or name.startswith(f"{top_level}.")
-        ]:
-            del sys.modules[name]
+        for stale in [key for key in sys.modules if key == top_level or key.startswith(f"{top_level}.")]:
+            del sys.modules[stale]
     importlib.invalidate_caches()
+
+    from testpilot.api import API_VERSION
 
     try:
         module = importlib.import_module(module_name)
     except Exception as exc:
-        from testpilot.core.plugin_loader import OLDER_SDK_HINT
-
-        raise PluginProjectError(
+        raise incompatible_import(name, exc, API_VERSION) or PluginProjectError(
             f"cannot import {module_name!r} from {project_root}: {exc}; {OLDER_SDK_HINT}"
         ) from exc
 
@@ -135,16 +118,9 @@ def _import_from_project(module_name: str, project_root: Path) -> Any:
 
 def _module_is_under(module: Any, project_root: Path) -> bool:
     module_file = getattr(module, "__file__", None)
-    if not module_file:
-        # Namespace packages have no __file__; fall back to their search paths.
-        search_paths = list(getattr(module, "__path__", []) or [])
-        return any(
-            Path(entry).resolve().is_relative_to(project_root) for entry in search_paths
-        )
-    try:
-        return Path(module_file).resolve().is_relative_to(project_root)
-    except OSError:  # pragma: no cover - defensive
-        return False
+    # A namespace package has no file, only search paths; an installed copy may be one of them.
+    places = [module_file] if module_file else getattr(module, "__path__", [])
+    return all(Path(place).resolve().is_relative_to(project_root) for place in places)
 
 
 def load_plugin_project(path: str | Path) -> tuple[str, PluginBase]:
@@ -176,16 +152,8 @@ def load_plugin_project(path: str | Path) -> tuple[str, PluginBase]:
         )
 
     from testpilot.api import API_VERSION
-    from testpilot.core.plugin_loader import _check_api_compat, incompatible_import
 
-    try:
-        module = _import_from_project(module_name, project_root)
-    except PluginProjectError as exc:
-        cause = exc.__cause__
-        error = incompatible_import(name, cause, API_VERSION) if isinstance(cause, ImportError) else None
-        if error is None:
-            raise
-        raise error from cause
+    module = _import_from_project(name, module_name, project_root)
     plugin_cls = getattr(module, attribute, None)
     if plugin_cls is None:
         raise PluginProjectError(
@@ -207,10 +175,5 @@ def load_plugin_project(path: str | Path) -> tuple[str, PluginBase]:
             f"cannot instantiate plugin {name!r} from {project_root}: {exc}"
         ) from exc
 
-    log.info(
-        "loaded plugin from project path: %s v%s (%s)",
-        instance.name,
-        instance.version,
-        project_root,
-    )
+    log.debug("loaded plugin from project path: %s v%s (%s)", instance.name, instance.version, project_root)
     return name, instance

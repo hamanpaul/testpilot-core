@@ -43,6 +43,16 @@ PUBLIC_SURFACE = {
     "step_command_lines": "testpilot.core.case_utils",
     "case_matches_requested_ids": "testpilot.core.case_utils",
     "sanitize_case_id": "testpilot.core.case_utils",
+    "RunContext": "testpilot.core.run_context",
+    "RunResult": "testpilot.core.run_context",
+    "AgentTool": "testpilot.takeover",
+    "StopTakeover": "testpilot.takeover",
+    "TakeoverRequest": "testpilot.takeover",
+    "Tier2Capability": "testpilot.core.tier2_recovery",
+    "Tier2PlanValidationError": "testpilot.core.tier2_recovery",
+    "get_orchestrator": "testpilot.cli_support",
+    "load_registered_plugin": "testpilot.cli_support",
+    "run_plugin_cases": "testpilot.cli_support",
 }
 
 # plugin 不得直接 reach 進的內部命名空間

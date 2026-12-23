@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from datetime import date
 import hashlib
 from importlib import metadata
 import json
+import logging
 import os
 from pathlib import Path
 import re
 import subprocess
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 _RUN_FOLDER = re.compile(r"(repeat-)?\d{8}T\d{12}")
 # First digest of each package in this process: the code already imported.
@@ -26,9 +30,22 @@ def _skipped(parts: Sequence[str]) -> bool:
     return any(part == "__pycache__" or part.startswith(".") or _RUN_FOLDER.fullmatch(part) for part in parts)
 
 
-def _files(root: Path) -> dict[str, Path]:
-    found = {path.relative_to(root): path for path in sorted(root.rglob("*")) if path.is_file()}
-    return {name.as_posix(): path for name, path in found.items() if not _skipped(name.parts)}
+def _files(root: Path, distribution: Any = None) -> dict[str, Path]:
+    """The files of a package by relative name. Raises for a folder that cannot be read."""
+    if distribution is not None and root == Path(distribution.locate_file("")).resolve():
+        # The plugin is a single module, so its folder also holds every other installed package.
+        found = [root / item for item in distribution.files if not item.parts[0].endswith(".dist-info")]
+    else:
+        found = []
+        for folder, subfolders, names in os.walk(root, onerror=_refuse):
+            subfolders[:] = [name for name in subfolders if not _skipped([name])]
+            found += [Path(folder, name) for name in names]
+    named = {path.relative_to(root): path for path in found if path.is_file()}
+    return {name.as_posix(): path for name, path in named.items() if not _skipped(name.parts)}
+
+
+def _refuse(error: OSError) -> None:
+    raise error
 
 
 def _digest(path: Path) -> str:
@@ -36,9 +53,9 @@ def _digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def hash_files(root: Path) -> dict[str, str]:
+def hash_files(root: Path, distribution: Any = None) -> dict[str, str]:
     """Digest every file of a package, keyed by its path relative to *root*."""
-    return {name: _digest(path) for name, path in _files(root).items()}
+    return {name: _digest(path) for name, path in _files(root, distribution).items()}
 
 
 def _combined(digests: Mapping[str, str]) -> str:
@@ -84,12 +101,10 @@ def _record_mismatch(root: Path, distribution: Any, digests: Mapping[str, str]) 
         path = Path(distribution.locate_file(item)).resolve()
         if item.hash is None or _skipped(item.parts):
             continue
-        if path.is_relative_to(root):
-            expected[path.relative_to(root).as_posix()] = item.hash.value
-        else:  # a second package of the same wheel
-            expected[item.as_posix()] = item.hash.value
-            if path.is_file():
-                actual[item.as_posix()] = _urlsafe(_digest(path))
+        name = (path.relative_to(root) if path.is_relative_to(root) else item).as_posix()
+        expected[name] = item.hash.value
+        if name not in actual and path.is_file():  # a second package of the same wheel, or its metadata
+            actual[name] = _urlsafe(_digest(path))
     return sorted(
         name for name in {*expected, *actual}
         if not name.endswith(".pyc") and expected.get(name) != actual.get(name)
@@ -110,7 +125,7 @@ def describe_package(root: Path, distribution: Any, version: str) -> dict[str, A
     root = root.resolve()
     entry: dict[str, Any] = {"version": str(version if distribution is None else distribution.version)}
     try:
-        digests = hash_files(root)
+        digests = hash_files(root, distribution)
         first = _FIRST_SEEN.setdefault(root, digests)
         entry.update(files=len(digests), sha256=_combined(first), install=_install_kind(distribution))
         if entry["install"] == "wheel":
@@ -122,10 +137,10 @@ def describe_package(root: Path, distribution: Any, version: str) -> dict[str, A
     return entry
 
 
-def changed_files(root: Path) -> list[str]:
+def changed_files(root: Path, distribution: Any = None) -> list[str]:
     """Files that no longer match what this process first saw."""
     root = root.resolve()
-    first, now = _FIRST_SEEN.get(root, {}), hash_files(root)
+    first, now = _FIRST_SEEN.get(root, {}), hash_files(root, distribution)
     return sorted(name for name in {*first, *now} if first.get(name) != now.get(name))
 
 
@@ -164,22 +179,22 @@ class Provenance:
         import testpilot
         from testpilot.api import API_VERSION
 
-        self._roots = {"core": Path(testpilot.__file__).parent}
+        self._sources = {"core": (Path(testpilot.__file__).parent, core_distribution())}
         plugin_root = getattr(plugin, "plugin_root", None)
         if plugin_root is not None:
             root = Path(plugin_root).resolve()
             while (root / "__init__.py").is_file() and (root.parent / "__init__.py").is_file():  # the class may lie in a sub package
                 root = root.parent
-            self._roots["plugin"] = root
-        installed = {"core": (core_distribution(), "unknown"), "plugin": (distribution, getattr(plugin, "version", ""))}
-        self.packages = {name: describe_package(root, *installed[name]) for name, root in self._roots.items()}
+            self._sources["plugin"] = (root, distribution)
+        versions = {"core": "unknown", "plugin": getattr(plugin, "version", "")}
+        self.packages = {name: describe_package(*source, versions[name]) for name, source in self._sources.items()}
         self.sdk = API_VERSION
         self.cases: dict[str, str] = {}
 
     def finish(self) -> dict[str, Any]:
-        for name, root in self._roots.items():
+        for name, source in self._sources.items():
             try:
-                self.packages[name]["changed_during_run"] = changed_files(root)
+                self.packages[name]["changed_during_run"] = changed_files(*source)
             except Exception as exc:
                 self.packages[name]["error"] = type(exc).__name__
         return self.to_dict()
@@ -203,7 +218,9 @@ def testbed_record(config: Any, plugin: Any, project_root: Path | None) -> dict[
     from testpilot.core.testbed_bootstrap import PLUGIN_TESTBED_TEMPLATE, staged_from
 
     path, text = getattr(config, "path", None), getattr(config, "source_text", None)
-    if path is None or text is None:
+    if text is None:
+        if path is not None:  # only a file the caller named can be missing here
+            log.warning("testbed file not found: %s; the run has no testbed", path)
         return {"path": None, "staged_for": None}
     path = Path(path)
     shown = path.name
@@ -225,4 +242,4 @@ def _lookup(data: Any, dotted: str) -> Any:
         if not isinstance(data, Mapping) or part not in data:
             return "<not set>"
         data = data[part]
-    return data
+    return data.isoformat() if isinstance(data, date) else data

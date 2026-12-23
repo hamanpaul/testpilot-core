@@ -111,10 +111,5 @@ def write_core_cost_artifacts(*, artifact_dir: Path, report: Mapping[str, Any], 
     summary = str(analysis_payload.get("summary", ""))[:4000].replace("```", "")
     (out / "run-analysis.md").write_text("# Run Analysis\n\n```\n" + summary + "\n```\n", encoding="utf-8")
     analysis_status = str(analysis_payload.get("status", ""))
-    if analysis_status == "failed":
-        status = "partial"
-    elif analysis_status == "skipped_aborted":
-        status = "aborted"
-    else:
-        status = "complete"
-    return CoreCostArtifacts(status=status, json_path=str(out / "cost-report.json"), markdown_path=str(out / "cost-report.md"), analysis_status=str(analysis_payload.get("status", "")))
+    status = "aborted" if analysis_status == "skipped_aborted" else "complete"
+    return CoreCostArtifacts(status=status, json_path=str(out / "cost-report.json"), markdown_path=str(out / "cost-report.md"), analysis_status=analysis_status)

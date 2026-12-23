@@ -61,30 +61,13 @@ _MIGRATE = (
 OLDER_SDK_HINT = f"if the plugin was written for SDK 1.x, {_MIGRATE}"
 
 
-def incompatible_import(name: str, exc: ImportError, api: str) -> IncompatiblePluginError | None:
+def incompatible_import(name: str, exc: Exception, api: str) -> IncompatiblePluginError | None:
     """The clear error for a plugin that imports a name this SDK no longer has."""
-    module = exc.name or ""
-    if module != "testpilot" and not module.startswith("testpilot."):
+    if not isinstance(exc, ImportError) or (exc.name or "").partition(".")[0] != "testpilot":
         return None
     return IncompatiblePluginError(
         f"plugin {name!r} cannot be imported with testpilot SDK API version {api}: {exc}; {_MIGRATE}"
     )
-
-
-def _entry_point_distribution_name(entry_point: Any) -> str:
-    dist = getattr(entry_point, "dist", None)
-    if dist is None:
-        return "<unknown distribution>"
-    dist_name = getattr(dist, "name", None)
-    if isinstance(dist_name, str) and dist_name.strip():
-        return dist_name
-    dist_metadata = getattr(dist, "metadata", None)
-    getter = getattr(dist_metadata, "get", None)
-    if callable(getter):
-        metadata_name = getter("Name")
-        if isinstance(metadata_name, str) and metadata_name.strip():
-            return metadata_name
-    return str(dist)
 
 
 class PluginLoader:
@@ -144,9 +127,7 @@ class PluginLoader:
         for name, named_entry_points in sorted(grouped_entry_points.items()):
             if len(named_entry_points) < 2:
                 continue
-            distributions = ", ".join(
-                sorted({_entry_point_distribution_name(entry_point) for entry_point in named_entry_points})
-            )
+            distributions = ", ".join(sorted({str(entry_point.dist.name) for entry_point in named_entry_points}))
             duplicate_names.append(f"{name}: {distributions}")
         if duplicate_names:
             raise ValueError(
@@ -193,29 +174,19 @@ class PluginLoader:
         try:
             plugin_cls: Any = entry_point.load()
         except ImportError as exc:
-            error = incompatible_import(name, exc, API_VERSION)
-            if error is None:
-                raise
-            raise error from exc
+            raise incompatible_import(name, exc, API_VERSION) or exc
         if not isinstance(plugin_cls, type) or not issubclass(plugin_cls, PluginBase):
             raise TypeError(f"Plugin class must inherit PluginBase: {plugin_cls}")
 
         _check_api_compat(name, getattr(plugin_cls, "api_version", None), API_VERSION)
         instance = plugin_cls()
         self._plugins[name] = instance
-        log.info("loaded plugin: %s v%s", instance.name, instance.version)
+        log.debug("loaded plugin: %s v%s", instance.name, instance.version)
         return instance
 
     def load_all(self) -> dict[str, PluginBase]:
         """載入所有已發現的 plugins。"""
-        for name in self.discover():
-            try:
-                self.load(name)
-            except IncompatiblePluginError:
-                raise
-            except Exception:
-                log.exception("failed to load plugin: %s", name)
-        return dict(self._plugins)
+        return {name: self.load(name) for name in self.discover()}
 
     @property
     def loaded(self) -> dict[str, PluginBase]:
