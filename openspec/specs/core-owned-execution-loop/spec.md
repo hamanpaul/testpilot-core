@@ -6,43 +6,45 @@
 
 ## Requirements
 
-### Requirement: core 擁有預設 test-case run 迴圈
-testpilot core SHALL 提供預設的 test-case run 迴圈(`core/run_loop.py`),寫在 `RunBackend`(裝置存取)與 plugin hooks 之上,產出 `RunResult`。當 plugin 未提供 `create_runner()` override 時,orchestrator SHALL 走此 core 迴圈;plugin 僅透過 hook(`prepare_run` / `capture_dut_firmware_version` / `execution_policy` / `execute_step` / `create_reporter`)接入,MUST NOT 自帶整-run 迴圈。Core-owned run SHALL select the plugin runner without changing its identity, perform Azure-ready advisory planning before each deterministic case, preserve plugin-owned tier-1 remediation and capability-gated tier-2 recovery during retries, then perform bounded core analysis and write core artifacts after all final verdicts but before the unchanged plugin reporter is called.
-
-#### Scenario: wifi_llapi 走 core 預設迴圈
-- **WHEN** 執行 `testpilot wifi_llapi`(未提供 create_runner)
-- **THEN** orchestrator 走 core `run_loop`,經 wifi 的 hooks 完成執行並產 `RunResult`,交 `create_reporter().build_reports()` 產報表,且 core cost report 以 additive pointer 附加在 reporter payload 之後
-
-#### Scenario: Azure-ready case ordering
-- **WHEN** a core-loop plugin case is selected on an Azure-ready run
-- **THEN** core records planning before deterministic execution, preserves selected runner metadata, executes any permitted tier-2 recovery only through the plugin contract, and analyzes only after every case has a final verdict
-
-#### Scenario: wifi production 不再依賴 core 執行內部
-- **WHEN** 對 `plugins/wifi_llapi/` production(排除 tests/scripts)掃描 import
-- **THEN** 無 `testpilot.core.execution_engine` / `testpilot.core.orchestrator`(build_case_session_plan)/ `testpilot.reporting.log_capture`(boundary allow-list 之 production 條目清空;執行邏輯已歸 core 迴圈)
-
 ### Requirement: prepare_run 為唯讀 hook
-`PluginBase` SHALL 提供 `prepare_run(case_ids) -> PreparedRun`,default 實作為 `discover_cases` 後依 case_ids 過濾。`prepare_run` MUST 為唯讀:MUST NOT 修改 `plugins/<plugin>/cases/` 任何檔案。回傳 SHALL 含可執行 case 集與報表 artifacts。
+`PluginBase` SHALL 提供 `prepare_run(case_ids) -> PreparedRun`，預設載入全部 case，依 `id` 與 `aliases` 選擇；不存在的名稱 SHALL 是用法錯誤。覆寫時 SHALL 先呼叫 `super().prepare_run(case_ids)`。`prepare_run` MUST NOT 修改 case 檔。
 
 #### Scenario: 未覆寫 prepare_run 的 plugin
-- **WHEN** 一個未覆寫 `prepare_run` 的 plugin 被執行
-- **THEN** 使用 default(discover + case_ids 過濾),不施加額外處理
+- **WHEN** 一個未覆寫 `prepare_run` 的 plugin 以 `--case` 執行
+- **THEN** 只執行 `id` 或 `aliases` 完全相同的 case
 
 #### Scenario: prepare_run 不寫 case 檔
-- **WHEN** 任何 plugin 的 `prepare_run` 被呼叫(含 wifi alignment)
-- **THEN** `plugins/<plugin>/cases/` 無任何檔案被新增/改寫/重命名
+- **WHEN** 任何 plugin 的 `prepare_run` 被呼叫
+- **THEN** case 資料夾沒有任何檔案被新增、改寫或重新命名
 
-### Requirement: run 路徑不得修改 case YAML(alignment 唯讀)
-`testpilot run` 路徑 MUST NOT 修改 `plugins/<plugin>/cases/*.yaml`(符合 audit-mode spec)。wifi alignment 於 run 路徑 SHALL 唯讀:in-memory 計算對齊 row 供報表落點,MUST NOT 呼叫 `apply_alignment_mutations` 或寫檔。drift(未對齊)case SHALL 照常執行並取得 pass/fail;reporter SHALL 於該 case 的 reason/comment(不論 pass/fail)標記 `drift=blocked`(需 audit)。case YAML 的持久化對齊 SHALL 僅由 `testpilot audit apply` 進行。
+### Requirement: Core 的迴圈是唯一的執行方式
+沒有自己的 runner 時，orchestrator SHALL 用 core 的迴圈依序執行每個選到的 case：`setup_env`、`verify_env`、每個 step、`evaluate`、`teardown`，並保留每次嘗試的記錄。Core MUST NOT 有只列出 case 而不執行的路徑，也 MUST NOT 呼叫模型來選 runner、規劃或分析。
 
-#### Scenario: 正常 run 不改 case 檔
-- **WHEN** 執行 `testpilot wifi_llapi`(含存在 drift case 的情形)
-- **THEN** `plugins/wifi_llapi/cases/` 無任何檔案變更(`git status` 乾淨)
+#### Scenario: 只有必要 hook 的 plugin
+- **WHEN** 執行一個沒有 runner 也沒有 reporter 的 plugin
+- **THEN** 每個 case 都執行，並產生結果與報表
 
-#### Scenario: drift case 照跑且報表標記
-- **WHEN** 一個 drift（未對齊）case 被執行
-- **THEN** 該 case 取得正常 pass/fail 結果,且報表 reason/comment 含 `drift=blocked`(需 audit)標記
+### Requirement: Hook 的回傳值是精確的
+`setup_env()`、`verify_env()` 與 `evaluate()` MUST 剛好回傳 `True` 或 `False`，step 的結果 MUST 是含有布林 `success` 的 mapping。其他值 SHALL 是 `FailConfig`，不重試。Plugin 沒有分類的 `False`，在環境階段 SHALL 是 `FailEnv`，在 step 與判定階段 SHALL 是 `FailTest`。例外的類型與文字 SHALL 出現在 comment。
 
-#### Scenario: 守門測試存在
-- **WHEN** 檢視測試集
-- **THEN** 存在一個斷言「`testpilot run` 不修改 `plugins/<plugin>/cases/`」的守門測試(補上原先缺失、被 skip 的 full-run 整合測試漏掉的這條不變式)
+#### Scenario: evaluate 忘記回傳
+- **WHEN** `evaluate()` 回傳 `None`
+- **THEN** case 是 `FailConfig`，comment 指出是哪個 hook，而且沒有重試
+
+### Requirement: 結果無法確認時停止整個 run
+Plugin SHALL 以 `raise OutcomeUnknown(...)`、`"outcome": "unknown"`，或 `transport_result` 裡指南列出的收據寫法，說明命令的結果無法確認。Core SHALL 記成 `FailEnv`、不重試、不 teardown，並停止整個 run。Core MUST NOT 從其他欄位的字詞猜測。
+
+#### Scenario: 逾時的命令
+- **WHEN** 一個 step 以 `OutcomeUnknown` 結束
+- **THEN** 之後的 step、teardown 與 case 都不執行，exit code 為 3
+
+#### Scenario: 成功與無法確認同時出現
+- **WHEN** 一個 step 回傳 `success: True` 與 `outcome: "unknown"`
+- **THEN** 結果是無法確認
+
+### Requirement: 執行不修改 plugin 的檔案
+Core 的執行路徑 MUST NOT 新增、改寫或重新命名 plugin 的 case 檔。
+
+#### Scenario: 執行前後相同
+- **WHEN** 執行任何 plugin
+- **THEN** 它的 `cases/` 沒有變更
