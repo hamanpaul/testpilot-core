@@ -6,9 +6,9 @@ It writes its own hook log, so a check never has to trust what core reports.
 import asyncio
 import json
 import os
-from pathlib import Path
 import signal
 import time
+from pathlib import Path
 
 from testpilot.api import API_VERSION, OutcomeUnknown, PluginBase
 

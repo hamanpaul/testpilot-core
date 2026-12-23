@@ -2,10 +2,10 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 from testpilot.api import PluginBase, load_cases_dir
 from testpilot_core_check.judge import problems
@@ -57,7 +57,7 @@ def run_probe(work, probe):
         (work / name).write_text(text, encoding="utf-8")
     done = subprocess.run(
         [sys.executable, "-m", "testpilot.cli", "--root", str(work / "root"), str(HERE / "probe"), *probe["args"]],
-        cwd=work, capture_output=True, text=True, timeout=60,
+        cwd=work, capture_output=True, text=True, timeout=60, check=False,
         env={
             **os.environ, "PATH": f"{trap}:/usr/bin:/bin", "SERIALWRAP_BIN": str(serialwrap),
             "CORE_PROBE": json.dumps(probe["do"]).replace("@WORK@", str(work)),

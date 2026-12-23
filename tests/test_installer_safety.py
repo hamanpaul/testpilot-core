@@ -49,16 +49,21 @@ def _real_environments(stubs: Path, site: Path = ROOT / "src") -> None:  # noqa:
         """)
 
 
-@pytest.mark.parametrize("own", [True, False])
-def test_only_a_manifest_of_your_own_takes_core_back(fake_home, stubs, share, gh_log, tmp_path, own) -> None:  # noqa: F811
+@pytest.mark.parametrize("own, installed, refused", [
+    (False, "0.10.0", True), (False, "0.3.0", False), (False, "0.2.9", False), (True, "0.10.0", False),
+])
+def test_only_a_manifest_of_your_own_takes_core_back(
+    fake_home, stubs, share, gh_log, tmp_path, own, installed, refused,  # noqa: F811
+) -> None:
+    """Both manifests name core 0.3.0."""
     marker = _old_environment(share / ".venv")
-    (share / ".venv" / "lib" / "python3.11" / "site-packages" / "testpilot_core-1.0.0.dist-info").mkdir(parents=True)
+    (share / f".venv/lib/python3.11/site-packages/testpilot_core-{installed}.dist-info").mkdir(parents=True)
     (tmp_path / "m.yaml").write_text(MANIFEST, encoding="utf-8")
     result = _run_installer(fake_home, stubs, {"TESTPILOT_MANIFEST": str(tmp_path / "m.yaml") if own else ""})
-    assert (result.returncode == 0) is own, result.stderr
-    assert marker.exists() is not own
-    if not own:
-        assert "names core 0.3.0, older than the installed 1.0.0. Nothing was changed." in result.stderr
+    assert (result.returncode != 0) is refused, result.stderr
+    assert marker.exists() is refused
+    if refused:
+        assert "names core 0.3.0, older than the installed 0.10.0. Nothing was changed." in result.stderr
         assert _downloads(gh_log) == []
 
 
@@ -228,8 +233,10 @@ def _build_bundle(tmp_path: Path, manifest: str, *args: str) -> tuple[subprocess
     return result, _downloads(tmp_path / "gh.log")
 
 
-def test_the_bundle_takes_what_the_manifest_names(tmp_path) -> None:
-    assert _build_bundle(tmp_path, FORK + BLOCK_FORMS[0])[1] == LISTED
+@pytest.mark.parametrize("repo, taken", [("  repo: someone/fork\n", "someone/fork"), ("", "hamanpaul/testpilot-core")])
+def test_the_bundle_takes_what_the_manifest_names(tmp_path, repo, taken) -> None:
+    _, downloads = _build_bundle(tmp_path, FORK.replace("  repo: someone/fork\n", repo) + BLOCK_FORMS[0])
+    assert downloads == [f"v1.0.0 {taken}", *LISTED[1:]]
 
 
 def test_a_bundle_without_a_plugin_that_was_asked_for_is_not_built(tmp_path) -> None:

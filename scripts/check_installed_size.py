@@ -4,9 +4,9 @@ The limit is a tenth of what core 0.4.0 needed (159,999,754 bytes).
 """
 from __future__ import annotations
 
+import sys
 from importlib import metadata
 from pathlib import Path
-import sys
 
 LIMIT = 15_999_975
 EXPECTED = {"testpilot-core", "click", "pyyaml"}
