@@ -1,0 +1,24 @@
+id: setup-string
+name: setup-string
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    setup_env: error
+  args: []
+  files: {}
+expect:
+  exit: 1
+  rows:
+  - - a
+    - 1
+    - Fail
+    - FailConfig
+  status:
+  - ok
+  hooks:
+  - a.setup_env.1
+  - a.teardown.1

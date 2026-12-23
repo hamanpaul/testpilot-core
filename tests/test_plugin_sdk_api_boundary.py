@@ -29,9 +29,6 @@ PUBLIC_SURFACE = {
     "JsonReporter": "testpilot.reporting.reporter",
     "HtmlReporter": "testpilot.reporting.html_reporter",
     "generate_reports": "testpilot.reporting.reporter",
-    "TransportBase": "testpilot.transport.base",
-    "StubTransport": "testpilot.transport.base",
-    "create_transport": "testpilot.transport.factory",
     "load_case": "testpilot.schema.case_schema",
     "load_cases_dir": "testpilot.schema.case_schema",
     "CaseValidationError": "testpilot.schema.case_schema",
@@ -44,15 +41,8 @@ PUBLIC_SURFACE = {
     "TestbedConfig": "testpilot.core.testbed_config",
     "stringify_step_command": "testpilot.core.case_utils",
     "step_command_lines": "testpilot.core.case_utils",
-    "case_band_results": "testpilot.core.case_utils",
     "case_matches_requested_ids": "testpilot.core.case_utils",
-    "overall_case_status": "testpilot.core.case_utils",
     "sanitize_case_id": "testpilot.core.case_utils",
-    "resolve_serialwrap_binary": "testpilot.serialwrap_binary",
-    "RunBackend": "testpilot.runtime.run_backend",
-    "RunHandle": "testpilot.runtime.run_backend",
-    "ExportRequest": "testpilot.runtime.run_backend",
-    "ExportResult": "testpilot.runtime.run_backend",
 }
 
 # plugin 不得直接 reach 進的內部命名空間
@@ -206,12 +196,7 @@ def test_public_surface_exports_same_objects():
         assert getattr(api, name) is getattr(origin, name), (
             f"testpilot.api.{name} is not the same object as {origin_mod}.{name}"
         )
-    excel = importlib.import_module("testpilot.api.excel_adapter")
-    origin_excel = importlib.import_module("testpilot.reporting.excel_adapter")
-    for fn in ("col_to_index", "is_merged_cell", "open_workbook"):
-        assert getattr(excel, fn) is getattr(origin_excel, fn), (
-            f"testpilot.api.excel_adapter.{fn} mismatch"
-        )
+
 
 
 def test_plugins_do_not_breach_core_boundary():

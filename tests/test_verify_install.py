@@ -68,7 +68,7 @@ def _write_install_health_plugin(
             from testpilot.core.plugin_base import PluginBase
 
             class Plugin(PluginBase):
-                api_version = "1.1"
+                api_version = "2.0"
 
                 @property
                 def name(self):
@@ -242,7 +242,7 @@ class TestVersionMirrorCheck:
         init_dir.mkdir(parents=True)
         (init_dir / "__init__.py").write_text('__version__ = "0.2.0"\n')
 
-        skill_dir = tmp_path / "skills" / "testpilot-normal-test"
+        skill_dir = tmp_path / "skills" / "testpilot-plugin-authoring"
         skill_dir.mkdir(parents=True)
         managed_venv = tmp_path / ".venv"
         (managed_venv / "bin").mkdir(parents=True)
@@ -277,7 +277,7 @@ class TestVersionMirrorCheck:
         (init_dir / "__init__.py").write_text('__version__ = "0.2.0"\n')
 
         skills_root = tmp_path / "skills"
-        expected_skill_path = skills_root / "testpilot-normal-test"
+        expected_skill_path = skills_root / "testpilot-plugin-authoring"
         mock_console = MagicMock()
         # No skill directory created intentionally.
         with patch("testpilot.cli._get_managed_src", return_value=managed_src):
@@ -339,7 +339,7 @@ class TestManagedCheckoutReport:
         init_dir.mkdir(parents=True)
         (init_dir / "__init__.py").write_text('__version__ = "0.2.0"\n')
 
-        skill_dir = tmp_path / "skills" / "testpilot-normal-test"
+        skill_dir = tmp_path / "skills" / "testpilot-plugin-authoring"
         skill_dir.mkdir(parents=True)
         managed_venv = tmp_path / ".venv"
         (managed_venv / "bin").mkdir(parents=True)
@@ -778,7 +778,7 @@ class TestManagedCheckoutReport:
                 from testpilot.core.plugin_base import PluginBase
 
                 class Plugin(PluginBase):
-                    api_version = "1.0"
+                    api_version = "2.0"
 
                     @property
                     def name(self):
@@ -804,7 +804,7 @@ class TestManagedCheckoutReport:
             encoding="utf-8",
         )
 
-        skill_dir = tmp_path / "skills" / "testpilot-normal-test"
+        skill_dir = tmp_path / "skills" / "testpilot-plugin-authoring"
         skill_dir.mkdir(parents=True)
         managed_venv = tmp_path / ".venv"
         (managed_venv / "bin").mkdir(parents=True)
@@ -860,7 +860,7 @@ class TestManagedCheckoutReport:
                 from testpilot.core.plugin_base import PluginBase
 
                 class Plugin(PluginBase):
-                    api_version = "1.0"
+                    api_version = "2.0"
 
                     @property
                     def name(self):
@@ -961,30 +961,3 @@ class TestManagedInstallHealthFailures:
 # ---------------------------------------------------------------------------
 # serialwrap venv-first check (I-3)
 # ---------------------------------------------------------------------------
-
-
-class TestSerialwrapVenvCheck:
-    """_check_serialwrap_available must prefer managed-venv serialwrap over PATH."""
-
-    def test_serialwrap_found_in_managed_venv(self, tmp_path: Path) -> None:
-        """serialwrap present in managed venv is reported OK even if not in PATH."""
-        from unittest.mock import patch
-
-        from testpilot.cli import _check_serialwrap_available
-
-        managed_venv = tmp_path / ".venv"
-        (managed_venv / "bin").mkdir(parents=True)
-        sw = managed_venv / "bin" / "serialwrap"
-        sw.write_text("#!/usr/bin/env sh\n")
-        sw.chmod(0o755)
-
-        with patch("testpilot.cli._get_managed_venv", return_value=managed_venv):
-            # Remove serialwrap from PATH to prove venv-first logic.
-            with patch("testpilot.cli.shutil.which", return_value=None):
-                ok, msg = _check_serialwrap_available()
-
-        assert ok, f"expected OK but got: {msg}"
-        assert "serialwrap" in msg.lower(), f"expected 'serialwrap' in message: {msg}"
-        assert str(managed_venv) in msg, (
-            f"expected managed venv path {managed_venv} in message: {msg}"
-        )

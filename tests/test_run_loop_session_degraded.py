@@ -14,18 +14,9 @@ from pathlib import Path
 from typing import Any
 
 from testpilot.core import run_loop
-from testpilot.core.case_planning import CasePlanningResult
 from testpilot.core.execution_engine import RetryResult
 from testpilot.core.prepared_run import PreparedRun
 from testpilot.core.usage_ledger import UsageLedger
-
-
-_CAPTURE_CASE = {
-    "id": "D001",
-    "source": {"row": 1},
-    "steps": [],
-    "pass_criteria": [],
-}
 
 
 class _FakeReporter:
@@ -33,9 +24,6 @@ class _FakeReporter:
         return {
             "status": "ok",
             "cases_count": run_result.cases_count,
-            "fw_ver": run_result.fw_ver,
-            "fw_ver_source": run_result.fw_ver_source,
-            "version_manifest": dict(run_result.version_manifest),
         }
 
 
@@ -172,10 +160,6 @@ class _StubOrchestrator:
         del kwargs
         return None
 
-    def _plan_case(self, **kwargs: Any) -> CasePlanningResult:
-        del kwargs
-        return CasePlanningResult(status="skipped_no_agent")
-
     def _export_run_logs(self, **kwargs: Any) -> dict[str, str]:
         return {}
 
@@ -212,173 +196,3 @@ def test_run_payload_degraded_true_when_sessions_fail(tmp_path: Path) -> None:
     payload = run_loop.run(orch, "fake", None, None)
     assert payload["agent_session_degraded"]["degraded"] is True
     assert "boom" in payload["agent_session_degraded"]["reason"]
-
-
-def test_run_payload_uses_manifest_git_for_naming_and_metadata(tmp_path: Path) -> None:
-    plugin = _FakePlugin(
-        {"git": "deadbeef", "image": "BGW720"},
-        cases=[_CAPTURE_CASE],
-    )
-    orch = _StubOrchestrator(
-        tmp_path,
-        {"degraded": False, "reason": ""},
-        plugin=plugin,
-    )
-
-    payload = run_loop.run(orch, "fake", None, None)
-
-    assert plugin.capture_calls == 1
-    assert payload["fw_ver"] == "deadbeef"
-    assert payload["fw_ver_source"] == "dut_git_revision"
-    assert payload["version_manifest"] == {"git": "deadbeef", "image": "BGW720"}
-
-
-def test_run_starts_capture_before_version_manifest_probe(tmp_path: Path) -> None:
-    events: list[str] = []
-    plugin = _FakePlugin({"git": "deadbeef"}, events=events, cases=[_CAPTURE_CASE])
-    orch = _StubOrchestrator(
-        tmp_path,
-        {"degraded": False, "reason": ""},
-        plugin=plugin,
-        events=events,
-    )
-
-    run_loop.run(orch, "fake", None, None)
-
-    assert events[:2] == ["start_run_capture", "capture_version_manifest"]
-
-
-def test_run_analyzes_after_all_cases_and_before_reporter(tmp_path: Path) -> None:
-    events: list[str] = []
-    plugin = _FakePlugin(events=events)
-    reporter = plugin.create_reporter()
-    original = reporter.build_reports
-
-    def build_reports(run_result: Any) -> dict[str, Any]:
-        events.append("reporter")
-        return original(run_result)
-
-    reporter.build_reports = build_reports  # type: ignore[method-assign]
-    plugin.create_reporter = lambda: reporter  # type: ignore[method-assign]
-    orch = _StubOrchestrator(tmp_path, {"degraded": False, "reason": ""}, plugin=plugin, events=events)
-
-    run_loop.run(orch, "fake", None, None)
-
-    assert events.index("run_analysis") < events.index("reporter")
-
-
-def test_plugin_reporter_receives_run_result_before_core_analysis_attachment(
-    tmp_path: Path,
-) -> None:
-    observed: list[bool] = []
-    plugin = _FakePlugin()
-    reporter = plugin.create_reporter()
-    original = reporter.build_reports
-
-    def build_reports(run_result: Any) -> dict[str, Any]:
-        observed.append("core_agent_analysis" in run_result.artifacts)
-        return original(run_result)
-
-    reporter.build_reports = build_reports  # type: ignore[method-assign]
-    plugin.create_reporter = lambda: reporter  # type: ignore[method-assign]
-    orch = _StubOrchestrator(tmp_path, {"degraded": False, "reason": ""}, plugin=plugin)
-
-    payload = run_loop.run(orch, "fake", None, None)
-
-    assert observed == [False]
-    assert "core_agent_analysis" in payload
-
-
-def test_run_payload_preserves_manifest_when_cli_fw_ver_wins_naming(tmp_path: Path) -> None:
-    plugin = _FakePlugin(
-        {"git": "deadbeef", "image": "BGW720"},
-        cases=[_CAPTURE_CASE],
-    )
-    orch = _StubOrchestrator(
-        tmp_path,
-        {"degraded": False, "reason": ""},
-        plugin=plugin,
-    )
-
-    payload = run_loop.run(orch, "fake", None, "cli-fw-123")
-
-    assert plugin.capture_calls == 1
-    assert payload["fw_ver"] == "cli-fw-123"
-    assert payload["fw_ver_source"] == "cli"
-    assert payload["version_manifest"] == {"git": "deadbeef", "image": "BGW720"}
-
-
-def test_run_payload_falls_back_when_manifest_has_no_git(tmp_path: Path) -> None:
-    plugin = _FakePlugin({"build": "2026.07.08"}, cases=[_CAPTURE_CASE])
-    orch = _StubOrchestrator(
-        tmp_path,
-        {"degraded": False, "reason": ""},
-        plugin=plugin,
-    )
-
-    payload = run_loop.run(orch, "fake", None, None)
-
-    assert payload["fw_ver"] == "DUT-FW-VER"
-    assert payload["fw_ver_source"] == "fallback_default"
-    assert payload["version_manifest"] == {"build": "2026.07.08"}
-
-
-def test_run_payload_normalizes_legacy_string_version_manifest(tmp_path: Path) -> None:
-    plugin = _FakePlugin("legacy-git-sha", cases=[_CAPTURE_CASE])
-    orch = _StubOrchestrator(
-        tmp_path,
-        {"degraded": False, "reason": ""},
-        plugin=plugin,
-    )
-
-    payload = run_loop.run(orch, "fake", None, None)
-
-    assert payload["fw_ver"] == "legacy-git-sha"
-    assert payload["fw_ver_source"] == "dut_git_revision"
-    assert payload["version_manifest"] == {"git": "legacy-git-sha"}
-
-
-def test_run_payload_fails_soft_when_manifest_capture_raises_with_cli_override(
-    tmp_path: Path,
-    caplog: Any,
-) -> None:
-    plugin = _FakePlugin(
-        capture_exception=RuntimeError("capture boom"),
-        cases=[_CAPTURE_CASE],
-    )
-    orch = _StubOrchestrator(
-        tmp_path,
-        {"degraded": False, "reason": ""},
-        plugin=plugin,
-    )
-
-    payload = run_loop.run(orch, "fake", None, "cli-fw-123")
-
-    assert plugin.capture_calls == 1
-    assert payload["fw_ver"] == "cli-fw-123"
-    assert payload["fw_ver_source"] == "cli"
-    assert payload["version_manifest"] == {}
-    assert "version manifest capture failed" in caplog.text
-
-
-def test_run_payload_fails_soft_when_manifest_capture_raises_without_cli_override(
-    tmp_path: Path,
-    caplog: Any,
-) -> None:
-    plugin = _FakePlugin(
-        capture_exception=RuntimeError("capture boom"),
-        cases=[_CAPTURE_CASE],
-    )
-    orch = _StubOrchestrator(
-        tmp_path,
-        {"degraded": False, "reason": ""},
-        plugin=plugin,
-    )
-
-    payload = run_loop.run(orch, "fake", None, None)
-
-    assert plugin.capture_calls == 1
-    assert payload["fw_ver"] == "DUT-FW-VER"
-    assert payload["fw_ver_source"] == "fallback_default"
-    assert payload["version_manifest"] == {}
-    assert "version manifest capture failed" in caplog.text

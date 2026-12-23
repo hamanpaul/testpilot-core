@@ -1,4 +1,4 @@
-"""Case utility functions — pure helpers for case filtering, band mapping, and ID handling."""
+"""Case utility functions — pure helpers for case filtering and ID handling."""
 
 from __future__ import annotations
 
@@ -71,14 +71,6 @@ def case_aliases(case: dict[str, Any]) -> list[str]:
     return aliases
 
 
-def case_d_number(value: str) -> str:
-    """Return the D### selector embedded in a case id, if any."""
-    match = _CASE_NUMBER_RE.search(value.strip())
-    if not match:
-        return ""
-    return match.group(0).lstrip("-").upper()
-
-
 def case_matches_requested_ids(
     case: dict[str, Any],
     requested_ids: set[str],
@@ -91,33 +83,4 @@ def case_matches_requested_ids(
     if case_ids & requested_ids:
         return True
 
-    requested_d_numbers = {
-        token
-        for requested in requested_ids
-        if (token := case_d_number(str(requested)))
-    }
-    if not requested_d_numbers:
-        return False
-    return any(case_d_number(case_id) in requested_d_numbers for case_id in case_ids)
-
-
-def band_results(status: str, bands: list[str] | None) -> tuple[str, str, str]:
-    """Map a *status* string to per-band (5g, 6g, 2.4g) results."""
-    if not bands:
-        return status, status, status
-    normalized = {b.strip().lower() for b in bands}
-    r5 = status if "5g" in normalized else "N/A"
-    r6 = status if "6g" in normalized else "N/A"
-    r24 = status if "2.4g" in normalized else "N/A"
-    return r5, r6, r24
-
-
-def case_band_results(case: dict[str, Any], verdict: bool) -> tuple[str, str, str]:
-    """Compute per-band results for *case* given an evaluation *verdict*."""
-    status = "Pass" if verdict else "Fail"
-    return band_results(status, case.get("bands"))
-
-
-def overall_case_status(result_5g: str, result_6g: str, result_24g: str) -> str:
-    """Return ``'Fail'`` if any band failed, otherwise ``'Pass'``."""
-    return "Fail" if "Fail" in {result_5g, result_6g, result_24g} else "Pass"
+    return False

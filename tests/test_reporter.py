@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 import pytest
 
@@ -188,23 +188,6 @@ class TestJsonReporter:
         assert "cases" in payload
         assert "summary" in payload
 
-    def test_summary_counts(self, tmp_path: Path) -> None:
-        out = tmp_path / "report.json"
-        JsonReporter().generate(_CASES, _META, out)
-        summary = json.loads(out.read_text(encoding="utf-8"))["summary"]
-        assert summary["total_cases"] == 2
-        assert summary["pass"] == 4
-        assert summary["fail"] == 1
-        assert summary["not_supported"] == 1
-        assert summary["error"] == 0
-        assert summary["diagnostic_status"] == {
-            "FailEnv": 1,
-            "PassAfterRemediation": 1,
-        }
-        assert summary["pass_cases"] == 0
-        assert summary["failed_cases"] == 1
-        assert summary["other_cases"] == 1
-        assert summary["pass_rate"] == 0.0
 
     def test_meta_preserved(self, tmp_path: Path) -> None:
         out = tmp_path / "report.json"
@@ -357,27 +340,3 @@ def test_json_reporter_uses_precomputed_wifi_llapi_summary(
     assert ap_5g is not None
     assert ap_5g["pass"] == 1
     assert ap_5g["fail"] == 1
-
-
-def test_markdown_reporter_renders_hybrid_summary(tmp_path: Path) -> None:
-    meta_with_summary: dict[str, Any] = {
-        **_META,
-        "plugin_summary": _PRECOMPUTED_SUMMARY,
-    }
-    out = tmp_path / "report.md"
-    MarkdownReporter().generate(_CASES, meta_with_summary, out)
-    text = out.read_text(encoding="utf-8")
-    assert "## WiFi LLAPI Hybrid summary" in text
-    # Table header contains band/category/count columns
-    assert "Band" in text
-    assert "Category" in text
-    assert "Pass Rate" in text
-    # Row for 5G/WiFi.AccessPoint with pass_rate 50.00%
-    assert "50.00%" in text
-    assert "WiFi.AccessPoint" in text
-    # Per-band TOTAL row from bucket_totals — must be aligned with the HTML reporter.
-    assert "**TOTAL**" in text
-    # The catch-all 'WiFi.Other' bucket is empty here → it has no xlsx counterpart
-    # and must be hidden (again, matching the HTML reporter), while still rolling
-    # into the per-band TOTAL.
-    assert "WiFi.Other" not in text

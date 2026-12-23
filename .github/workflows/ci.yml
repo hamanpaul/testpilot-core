@@ -12,9 +12,6 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    env:
-      SERIALWRAP_BIN: /tmp/serialwrap
-
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -31,45 +28,16 @@ jobs:
         run: |
           uv sync --extra dev --locked
 
-      - name: Bootstrap CI testbed and serialwrap stub
+      - name: Allow the agent sandbox and prove that it starts
+        # Ubuntu 24.04 blocks unprivileged user namespaces; without this the
+        # take-over tests could not run, and they fail instead of skipping in CI.
         run: |
-          mkdir -p configs
-          rm -rf /tmp/serialwrap
-          cat > configs/testbed.yaml <<'EOF'
-          testbed:
-            name: lab-bench-1
-            devices:
-              DUT:
-                role: ap
-                transport: serial
-                selector: COM0
-                serial_port: /dev/ttyUSB0
-                baudrate: 115200
-              STA:
-                role: sta
-                transport: serial
-                selector: COM1
-                serial_port: /dev/ttyUSB1
-                baudrate: 115200
-              EndpointPC:
-                role: endpoint
-                transport: ssh
-                host: 192.168.1.100
-                user: testpilot
-            variables:
-              SSID_5G: testpilot5G
-              KEY_5G: "00000000"
-              SSID_6G: testpilot6G
-              KEY_6G: "00000000"
-              SSID_24G: testpilot2G
-              KEY_24G: "00000000"
-              sta_available_bands: [5g, 6g, 2.4g]
-          EOF
-          cat > /tmp/serialwrap <<'EOF'
-          #!/usr/bin/env sh
-          exit 0
-          EOF
-          chmod +x /tmp/serialwrap
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --unshare-all --unshare-user --disable-userns --die-with-parent --new-session \
+            --clearenv --cap-drop ALL --ro-bind /usr /usr --symlink usr/bin /bin \
+            --symlink usr/lib /lib --symlink usr/lib64 /lib64 --proc /proc --dev /dev \
+            /usr/bin/python3 -I -c 'print("sandbox ok")'
 
       - name: Run test suite (core)
         run: .venv/bin/python -m pytest -q tests
@@ -88,6 +56,13 @@ jobs:
       - name: Manifest API-compatibility gate
         run: .venv/bin/testpilot install-doctor --manifest install-manifest.yaml
 
+      - name: Installed size and dependencies
+        run: |
+          uv build --wheel -o /tmp/wheel
+          uv venv /tmp/size
+          uv pip install --python /tmp/size/bin/python /tmp/wheel/*.whl
+          .venv/bin/python scripts/check_installed_size.py /tmp/size/lib/python3.11/site-packages
+
       - name: Offline bundle install smoke (real installer gate)
         # Stages a real bundle and runs `scripts/install.sh --offline` against it,
         # gating checksum/arch/extract/wrapper/skill/verify-install. CI=true makes
@@ -98,7 +73,6 @@ jobs:
 
   core-check:
     # Drives a real core as a second process and judges it from outside.
-    # Pinned to the released wheel; the pin is raised together with the SDK.
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -109,17 +83,19 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install the pinned core release
+      - name: Install this core from its wheel
         run: |
+          python -m pip install -q build
+          python -m build --wheel --outdir /tmp/wheel .
           python -m venv /tmp/core
-          /tmp/core/bin/pip install -q https://github.com/hamanpaul/testpilot-core/releases/download/v0.3.9/testpilot_core-0.3.9-py3-none-any.whl
+          /tmp/core/bin/pip install -q /tmp/wheel/*.whl
 
       - name: Run core_check, its control case, and the judge
         run: |
           export CORE_CHECK_EVIDENCE=$(mktemp -d)
           check=$PWD/examples/sample_echo/core_check
-          /tmp/core/bin/python -m testpilot.cli --root "$(mktemp -d)" "$check" | tee run.txt
-          grep -q "'overall': 'PASS'" run.txt
-          env -u CORE_CHECK_EVIDENCE /tmp/core/bin/python -m testpilot.cli --root "$(mktemp -d)" "$check" --case control-must-fail | tee control.txt
-          grep -q "'overall': 'FAIL'" control.txt
+          /tmp/core/bin/testpilot --root "$(mktemp -d)" "$check"
+          code=0
+          /tmp/core/bin/testpilot --root "$(mktemp -d)" "$check" --case control-must-fail || code=$?
+          test "$code" = 1
           cd "$check" && python -m testpilot_core_check.judge "$CORE_CHECK_EVIDENCE"

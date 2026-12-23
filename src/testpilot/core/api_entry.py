@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 from testpilot.core.orchestrator import Orchestrator
-from testpilot.runtime.run_backend import RunBackend
 
 
 def run_one_case(
@@ -17,7 +16,6 @@ def run_one_case(
     case_id: str,
     *,
     repo_root: Path | None = None,
-    run_backend: RunBackend | None = None,
 ) -> dict[str, Any]:
     """Run a single test case without a click context.
 
@@ -29,11 +27,6 @@ def run_one_case(
         Case identifier (e.g. ``"D001"``).
     repo_root:
         Project root path.  Defaults to ``Path.cwd()`` when *None*.
-    run_backend:
-        Optional :class:`~testpilot.api.RunBackend` to inject (dependency
-        injection).  When provided it overrides the testbed-configured backend
-        on the orchestrator, enabling deterministic replay-driven runs in CI
-        without live hardware.  Defaults to the testbed-configured backend.
 
     Returns
     -------
@@ -42,6 +35,4 @@ def run_one_case(
     """
     root = repo_root if repo_root is not None else Path.cwd()
     orch = Orchestrator(project_root=root)
-    if run_backend is not None:
-        orch.run_backend = run_backend
     return orch.run(plugin, case_ids=[case_id])

@@ -6,7 +6,6 @@ import click
 from click.testing import CliRunner
 
 import testpilot.cli as cli_module
-from testpilot.core.azure_auth import AzureAgentRuntime, AzureAgentState, AzureAgentStatus
 from testpilot.core.orchestrator import Orchestrator
 
 
@@ -66,7 +65,6 @@ def test_orchestrator_without_project_root_uses_operator_cwd(
     monkeypatch.chdir(tmp_path)
 
     orchestrator = Orchestrator(
-        agent_runtime=AzureAgentRuntime(AzureAgentStatus(AzureAgentState.DISABLED_NO_KEY)),
     )
 
     assert orchestrator.root == tmp_path

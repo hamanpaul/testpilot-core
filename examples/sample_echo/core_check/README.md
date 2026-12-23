@@ -9,7 +9,8 @@ core 壞到把所有結果都變成 `Pass`，它也會說自己的檢查通過�
 
 ```bash
 export CORE_CHECK_EVIDENCE=$(mktemp -d)
-python -m testpilot.cli --root "$(mktemp -d)" examples/sample_echo/core_check
+testpilot --root "$(mktemp -d)" examples/sample_echo/core_check                             # exit 0
+testpilot --root "$(mktemp -d)" examples/sample_echo/core_check --case control-must-fail    # exit 1
 (cd examples/sample_echo/core_check && python -m testpilot_core_check.judge "$CORE_CHECK_EVIDENCE")
 ```
 

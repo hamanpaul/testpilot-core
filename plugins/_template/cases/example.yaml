@@ -1,19 +1,7 @@
 id: example-001
-name: Example test case
-description: Replace with actual test case description.
-
-bands:
-  - 5G
-  - 2.4G
-
+name: Example case
 steps:
-  - id: step_01
-    action: execute
-    target: dut
+  - id: step-1
     command: "echo hello"
-    capture: step_01
-
 pass_criteria:
-  - field: step_01.output
-    operator: contains
-    value: "hello"
+  - "hello"

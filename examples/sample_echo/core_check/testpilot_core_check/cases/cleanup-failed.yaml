@@ -1,0 +1,27 @@
+id: cleanup-failed
+name: cleanup-failed
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    cases:
+    - a
+    - b
+    teardown:
+      status: failed
+      reason_code: port_busy
+      comment: x
+  args: []
+  files: {}
+expect:
+  exit: 3
+  rows:
+  - - a
+    - 1
+    - Fail
+    - FailEnv
+  status:
+  - aborted

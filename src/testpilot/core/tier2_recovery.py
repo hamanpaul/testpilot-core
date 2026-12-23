@@ -349,7 +349,6 @@ def _tier2_prompt_template(structured_input: str) -> str:
         '      "executor_key": "catalog key",\n'
         '      "description": "operator-readable action",\n'
         '      "device": "optional plugin device label",\n'
-        '      "band": "optional plugin scope",\n'
         '      "params": {}\n'
         "    }\n"
         "  ]\n"
@@ -875,7 +874,6 @@ def parse_tier2_plan(
         "executor_key",
         "description",
         "device",
-        "band",
         "params",
     }
     for raw_action in raw_actions:
@@ -916,7 +914,6 @@ def parse_tier2_plan(
                     1_000,
                 ),
                 "device": _bounded_text(raw_action.get("device", ""), 100),
-                "band": _bounded_text(raw_action.get("band", ""), 100),
                 "params": deepcopy(dict(params)),
                 "safety_class": "tier2_env",
                 "source": "tier2-agent",

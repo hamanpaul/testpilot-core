@@ -1,0 +1,48 @@
+id: repeat-3
+name: repeat-3
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    cases:
+    - a
+    - b
+    b.evaluate: false
+  args:
+  - --repeat
+  - '3'
+  files: {}
+expect:
+  exit: 1
+  status:
+  - ok
+  - ok
+  - ok
+  rows:
+  - - a
+    - 1
+    - Pass
+    - ''
+  - - b
+    - 1
+    - Fail
+    - FailTest
+  - - a
+    - 2
+    - Pass
+    - ''
+  - - b
+    - 2
+    - Fail
+    - FailTest
+  - - a
+    - 3
+    - Pass
+    - ''
+  - - b
+    - 3
+    - Fail
+    - FailTest

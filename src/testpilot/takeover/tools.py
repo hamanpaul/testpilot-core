@@ -1,0 +1,121 @@
+"""Serve the plugin's tools to the agent. Core owns the socket, the count and the log."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+import contextlib
+from dataclasses import dataclass
+import json
+import socket
+import threading
+import time
+from typing import Any
+
+from testpilot.core.results import OutcomeUnknown
+
+MAX_TEXT = 65_536
+
+
+class StopTakeover(Exception):
+    """Raise from a tool to end the take-over: "done" when ready to verify, any other word to give up."""
+
+
+@dataclass(frozen=True)
+class AgentTool:
+    """One function the agent may call. It runs outside the sandbox, in the plugin's own code.
+
+    The schema only tells the model what to send: *call* must check every argument itself.
+    """
+
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+    call: Callable[[dict[str, Any]], str]
+
+
+class ToolServer:
+    """A minimal MCP server (JSON-RPC lines) on a private unix socket. One call at a time."""
+
+    def __init__(self, path: str, tools: Sequence[AgentTool], max_calls: int) -> None:
+        self.log: list[dict[str, Any]] = []
+        self.stop_reason = ""
+        self.unknown = ""
+        self._tools = {tool.name: tool for tool in tools}
+        self._max_calls = max_calls
+        self._started = time.monotonic()
+        self._turn = threading.Lock()
+        self._closed = False
+        self._clients: set[socket.socket] = set()
+        self._server = socket.socket(socket.AF_UNIX)
+        self._server.bind(path)
+        self._server.listen(4)
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def refuse(self) -> None:
+        """Take the entry back: no further call is accepted, on open connections either."""
+        self._closed = True
+        for item in (self._server, *self._clients):
+            # close() alone leaves the listener reachable while a thread waits in accept().
+            with contextlib.suppress(OSError):
+                item.shutdown(socket.SHUT_RDWR)
+            item.close()
+
+    def wait(self, seconds: float) -> bool:
+        """True once the call in flight, if any, has returned. Keeps the turn, so none can follow."""
+        return self._turn.acquire(timeout=seconds)
+
+    def _accept(self) -> None:
+        with contextlib.suppress(OSError):
+            while True:
+                client, _ = self._server.accept()
+                self._clients.add(client)
+                threading.Thread(target=self._serve, args=(client,), daemon=True).start()
+
+    def _serve(self, client: socket.socket) -> None:
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+            for line in client.makefile("rb"):
+                message = json.loads(line)
+                if "id" not in message:
+                    continue
+                answer = {"jsonrpc": "2.0", "id": message["id"], "result": self._answer(message)}
+                client.sendall(json.dumps(answer).encode() + b"\n")
+
+    def _answer(self, message: dict[str, Any]) -> dict[str, Any]:
+        method, params = message.get("method"), message.get("params") or {}
+        if method == "initialize":
+            return {
+                "protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
+                "serverInfo": {"name": "board", "version": "1"},
+            }
+        if method == "tools/list":
+            return {"tools": [
+                {"name": t.name, "description": t.description, "inputSchema": t.input_schema}
+                for t in self._tools.values()
+            ]}
+        if method == "tools/call":
+            text, ok = self._call(str(params.get("name")), params.get("arguments") or {})
+            return {"content": [{"type": "text", "text": text[:MAX_TEXT]}], "isError": not ok}
+        return {}
+
+    def _call(self, name: str, arguments: dict[str, Any]) -> tuple[str, bool]:
+        with self._turn:
+            if self._closed or self.stop_reason:
+                return "the take-over has ended", False
+            if name not in self._tools:
+                return f"no such tool: {name[:80]}", False
+            if len(self.log) >= self._max_calls:
+                self.stop_reason = "tool_budget"
+                return "no tool call left", False
+            begin, ok, text = time.monotonic(), False, ""
+            entry: dict[str, Any] = {"at": round(begin - self._started, 3), "tool": name, "arguments": arguments}
+            self.log.append(entry)
+            try:
+                text, ok = str(self._tools[name].call(arguments)), True
+            except StopTakeover as exc:
+                self.stop_reason, ok = str(exc) or "done", True
+            except OutcomeUnknown as exc:
+                self.stop_reason, self.unknown = "outcome_unknown", str(exc) or "an agent command"
+            except Exception as exc:
+                text = f"tool failed: {type(exc).__name__}"
+            entry.update(ok=ok, seconds=round(time.monotonic() - begin, 3), output_chars=len(text))
+            return text, ok

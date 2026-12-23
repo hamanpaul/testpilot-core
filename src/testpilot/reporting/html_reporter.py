@@ -1,4 +1,4 @@
-"""Self-contained HTML report generator following DESIGN.md Arcadyan styling.
+"""Self-contained HTML report generator.
 
 Produces a single HTML file with inline CSS — no external dependencies
 beyond optional Google Fonts for Montserrat / Noto Sans TC.
@@ -12,8 +12,6 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from testpilot.reporting.reporter import (
-    _BAND_KEYS,
-    _BAND_LABELS,
     _case_timing_rows,
     _format_duration,
     _format_percent,
@@ -62,14 +60,6 @@ def _chip(text: str, bg: str, fg: str) -> str:
         f"font-size:12px;font-weight:600;letter-spacing:0.06em;"
         f'background:{bg};color:{fg};text-transform:uppercase">{_esc(text)}</span>'
     )
-
-
-def _verdict_chip(raw: str) -> str:
-    v = raw.strip().lower() if raw else ""
-    if not v:
-        return ""
-    bg, fg = _STATUS_COLORS.get(v, ("#f5f5f5", "#5F6368"))
-    return _chip(raw.strip(), bg, fg)
 
 
 def _overall_chip(status: str) -> str:
@@ -174,17 +164,6 @@ tbody td {
 tbody tr:last-child td { border-bottom: none; }
 tbody tr:hover { background: #fafbfc; }
 td.num { text-align: right; font-variant-numeric: tabular-nums; }
-/* Tri-band hybrid summary: colour rows by band for grouping (5G / 6G / 2.4G) */
-tbody tr.band-5g  { background: #eef4fc; }
-tbody tr.band-6g  { background: #f3eefb; }
-tbody tr.band-24g { background: #fbf5ea; }
-tbody tr.band-5g:hover  { background: #e2edfa; }
-tbody tr.band-6g:hover  { background: #ece2f8; }
-tbody tr.band-24g:hover { background: #f7eeda; }
-tbody tr.band-5g  td:first-child { border-left: 3px solid #4a90d9; }
-tbody tr.band-6g  td:first-child { border-left: 3px solid #8a63d2; }
-tbody tr.band-24g td:first-child { border-left: 3px solid #d9a441; }
-tbody tr.band-total td { font-weight: 700; border-top: 2px solid var(--gray-100); }
 /* Collapsible case details */
 details {
   background: var(--white);
@@ -262,9 +241,6 @@ class HtmlReporter:
         parts.append(self._doc_open(meta))
         parts.append(self._version_manifest_section(meta))
         parts.append(self._kpi_strip(summary))
-        # Hybrid (tri-band) summary sits directly below the KPI/total-case strip
-        # and above the per-case Summary table, mirroring the xlsx Summary sheet.
-        parts.append(self._hybrid_summary_section(summary))
         parts.append(self._summary_table(case_results))
         parts.append(self._timing_section(meta, case_results))
         parts.append(self._suite_summary_section(summary))
@@ -274,53 +250,6 @@ class HtmlReporter:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text("\n".join(parts), encoding="utf-8")
         return output_path
-
-    @staticmethod
-    def _parse_line_range(raw: str) -> tuple[int, int] | None:
-        match = _LOG_RANGE_RE.match(raw.strip())
-        if not match:
-            return None
-        start = int(match.group("start"))
-        end = int(match.group("end") or start)
-        if start > end:
-            start, end = end, start
-        return start, end
-
-    @classmethod
-    def _log_excerpt(cls, log_path: Path, line_ref: str) -> tuple[str, bool] | None:
-        parsed = cls._parse_line_range(line_ref)
-        if parsed is None or not log_path.is_file():
-            return None
-        start, end = parsed
-        lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
-        if not lines or start < 1:
-            return None
-        excerpt_lines = lines[start - 1:end]
-        if not excerpt_lines:
-            return None
-
-        truncated = len(excerpt_lines) > _MAX_LOG_SNIPPET_LINES
-        if truncated:
-            head = excerpt_lines[:_TRUNCATED_HEAD_LINES]
-            tail = excerpt_lines[-_TRUNCATED_TAIL_LINES:]
-            numbered_lines = [
-                f"L{start + idx}: {line}"
-                for idx, line in enumerate(head)
-            ]
-            omitted = len(excerpt_lines) - (_TRUNCATED_HEAD_LINES + _TRUNCATED_TAIL_LINES)
-            if omitted > 0:
-                numbered_lines.append(f"... ({omitted} lines omitted) ...")
-            tail_start = end - len(tail) + 1
-            numbered_lines.extend(
-                f"L{tail_start + idx}: {line}"
-                for idx, line in enumerate(tail)
-            )
-        else:
-            numbered_lines = [
-                f"L{start + idx}: {line}"
-                for idx, line in enumerate(excerpt_lines)
-            ]
-        return "\n".join(numbered_lines), truncated
 
     # -- document shell -----------------------------------------------------
 
@@ -340,12 +269,12 @@ class HtmlReporter:
             f"<style>{_CSS}</style>",
             "</head>",
             "<body>",
-            '<div class="top-bar"><span class="brand">TestPilot</span> &mdash; WiFi LLAPI Report</div>',
+            '<div class="top-bar"><span class="brand">TestPilot</span> &mdash; Report</div>',
             '<div class="container">',
             f"<h1>{title}</h1>",
             '<div class="meta">',
         ]
-        for key in ("date", "tester", "testbed", "dut_model", "firmware_version", "plugin"):
+        for key in [k for k, v in meta.items() if isinstance(v, str) and k not in ("title", "output_stem")]:
             val = meta.get(key, "")
             if val:
                 label = key.replace("_", " ").title()
@@ -407,7 +336,6 @@ class HtmlReporter:
             "<table>",
             "<thead><tr>",
             "<th>Case ID</th><th>Row</th>",
-            "<th>5G</th><th>6G</th><th>2.4G</th>",
             "<th>Overall</th><th>Diagnostic</th><th>Comment</th>",
             "</tr></thead>",
             "<tbody>",
@@ -415,16 +343,12 @@ class HtmlReporter:
         for case in case_results:
             cid = _esc(case.get("case_id", ""))
             row = _esc(case.get("source_row", ""))
-            r5 = _verdict_chip(str(case.get("result_5g", "")))
-            r6 = _verdict_chip(str(case.get("result_6g", "")))
-            r24 = _verdict_chip(str(case.get("result_24g", "")))
             overall = _overall_chip(_overall_status(case))
             diag = _esc(case.get("diagnostic_status", ""))
             comment = _esc(case.get("comment", ""))
             anchor = f'<a href="#{_esc(case.get("case_id", ""))}">{cid}</a>'
             lines.append(
                 f"<tr><td>{anchor}</td><td class='num'>{row}</td>"
-                f"<td>{r5}</td><td>{r6}</td><td>{r24}</td>"
                 f"<td>{overall}</td><td>{diag}</td><td>{comment}</td></tr>"
             )
         lines.append("</tbody></table>")
@@ -464,14 +388,12 @@ class HtmlReporter:
         lines = [
             "<h2>Suite Summary</h2>",
             "<table><thead><tr>",
-            "<th>Total Cases</th><th>Pass (bands)</th><th>Fail (bands)</th>"
-            "<th>Not Supported (bands)</th><th>Error (bands)</th>",
+            "<th>Total Cases</th><th>Pass</th><th>Fail</th><th>Other</th>",
             "</tr></thead><tbody><tr>",
             f"<td class='num'>{summary.get('total_cases', 0)}</td>",
-            f"<td class='num'>{summary.get('pass', 0)}</td>",
-            f"<td class='num'>{summary.get('fail', 0)}</td>",
-            f"<td class='num'>{summary.get('not_supported', 0)}</td>",
-            f"<td class='num'>{summary.get('error', 0)}</td>",
+            f"<td class='num'>{summary.get('pass_cases', 0)}</td>",
+            f"<td class='num'>{summary.get('failed_cases', 0)}</td>",
+            f"<td class='num'>{summary.get('other_cases', 0)}</td>",
             "</tr></tbody></table>",
         ]
         # Diagnostic breakdown if any
@@ -483,98 +405,6 @@ class HtmlReporter:
             for k, v in sorted(diag.items()):
                 lines.append(f"<tr><td>{_esc(k)}</td><td class='num'>{v}</td></tr>")
             lines.append("</tbody></table>")
-        return "\n".join(lines)
-
-    # -- wifi llapi hybrid summary ------------------------------------------
-
-    @staticmethod
-    def _hybrid_summary_section(summary: Mapping[str, Any]) -> str:
-        """Render WiFi LLAPI hybrid band/category summary table.
-
-        No-ops gracefully when *summary* lacks a ``band_category`` sequence.
-        """
-        band_category = summary.get("band_category")
-        if not band_category or not isinstance(band_category, (list, tuple)):
-            return ""
-
-        lines = [
-            "<h2>WiFi LLAPI Hybrid Summary</h2>",
-            "<table><thead><tr>",
-            "<th>Band</th><th>Category</th><th>Total</th><th>Tested</th>",
-            "<th>Pass</th><th>Fail</th><th>To be confirmed</th>",
-            "<th>Not Supported</th><th>Skip</th><th>Pass Rate</th>",
-            "</tr></thead><tbody>",
-        ]
-        band_row_class = {
-            "result_5g": "band-5g",
-            "result_6g": "band-6g",
-            "result_24g": "band-24g",
-        }
-        bucket_totals = summary.get("bucket_totals") or {}
-
-        def _emit_row(band_label, category, data, band_cls, *, total_row=False):
-            cls_names = " ".join(
-                c for c in (band_cls, "band-total" if total_row else "") if c
-            )
-            tr_open = f'<tr class="{cls_names}">' if cls_names else "<tr>"
-            cat_cell = (
-                f"<strong>{_esc(category)}</strong>" if total_row else _esc(category)
-            )
-            lines.append(
-                tr_open
-                + f"<td>{_esc(band_label)}</td><td>{cat_cell}</td>"
-                + f"<td class='num'>{_esc(data.get('total_items', 0))}</td>"
-                + f"<td class='num'>{_esc(data.get('tested_items', 0))}</td>"
-                + f"<td class='num'>{_esc(data.get('pass', 0))}</td>"
-                + f"<td class='num'>{_esc(data.get('fail', 0))}</td>"
-                + f"<td class='num'>{_esc(data.get('to_be_tested', 0))}</td>"
-                + f"<td class='num'>{_esc(data.get('not_supported', 0))}</td>"
-                + f"<td class='num'>{_esc(data.get('skip', 0))}</td>"
-                + f"<td class='num'>{_esc(_format_percent(data.get('pass_rate')))}</td>"
-                + "</tr>"
-            )
-
-        def _emit_total(band_key):
-            total = bucket_totals.get(band_key)
-            if not total:
-                return
-            _emit_row(
-                _BAND_LABELS.get(band_key, band_key),
-                "TOTAL",
-                total,
-                band_row_class.get(band_key, ""),
-                total_row=True,
-            )
-
-        prev_key = None
-        for row in band_category:
-            band_key = str(row.get("band_key", ""))
-            # 'WiFi.Other' is the categoriser's catch-all fallback bucket; real
-            # WiFi.* objects always map to a concrete category, so hide the row
-            # when it is empty (it has no xlsx Summary counterpart). Any non-zero
-            # count still rolls into the per-band TOTAL below.
-            if str(row.get("category", "")) == "WiFi.Other" and not row.get(
-                "total_items"
-            ):
-                continue
-            if prev_key is not None and band_key != prev_key:
-                _emit_total(prev_key)
-            band_label = (
-                row.get("band_label")
-                or row.get("band")
-                or row.get("band_key")
-                or ""
-            )
-            _emit_row(
-                band_label,
-                row.get("category", ""),
-                row,
-                band_row_class.get(band_key, ""),
-            )
-            prev_key = band_key
-        if prev_key is not None:
-            _emit_total(prev_key)
-        lines.append("</tbody></table>")
         return "\n".join(lines)
 
     # -- per-case timing ----------------------------------------------------
@@ -610,10 +440,6 @@ class HtmlReporter:
         if not case_results:
             return ""
         lines = ["<h2>Case Details</h2>"]
-        log_paths = {
-            "DUT": artifact_dir / "DUT.log",
-            "STA": artifact_dir / "STA.log",
-        }
         for case in case_results:
             cid = case.get("case_id", "unknown")
             overall = _overall_status(case)
@@ -628,10 +454,6 @@ class HtmlReporter:
             meta_parts = []
             if row:
                 meta_parts.append(f"<strong>Row:</strong> {_esc(row)}")
-            for bk in _BAND_KEYS:
-                v = str(case.get(bk, "")).strip()
-                if v:
-                    meta_parts.append(f"<strong>{_BAND_LABELS.get(bk, bk)}:</strong> {_verdict_chip(v)}")
             if diag:
                 meta_parts.append(f"<strong>Diagnostic:</strong> {_esc(diag)}")
             if meta_parts:
@@ -652,35 +474,6 @@ class HtmlReporter:
             if output:
                 lines.append("<p><strong>Output</strong></p>")
                 lines.append(f'<pre class="code-block">{_esc(output)}</pre>')
-
-            # Log refs
-            dut_lines = str(case.get("dut_log_lines", "")).strip()
-            sta_lines = str(case.get("sta_log_lines", "")).strip()
-            if dut_lines or sta_lines:
-                lines.append("<p><strong>Log Reference</strong></p><ul>")
-                if dut_lines:
-                    lines.append(f"<li>DUT: <code>{_esc(dut_lines)}</code></li>")
-                if sta_lines:
-                    lines.append(f"<li>STA: <code>{_esc(sta_lines)}</code></li>")
-                lines.append("</ul>")
-                for device, line_ref in (("DUT", dut_lines), ("STA", sta_lines)):
-                    if not line_ref:
-                        continue
-                    excerpt = HtmlReporter._log_excerpt(log_paths[device], line_ref)
-                    if excerpt is None:
-                        continue
-                    excerpt_text, truncated = excerpt
-                    lines.append(
-                        f"<p><strong>{device} Log Snippet</strong> "
-                        f"<code>{_esc(line_ref)}</code></p>"
-                    )
-                    if truncated:
-                        lines.append(
-                            "<div class='detail-meta'>"
-                            "Snippet truncated for readability; showing head and tail of the referenced range."
-                            "</div>"
-                        )
-                    lines.append(f'<pre class="code-block">{_esc(excerpt_text)}</pre>')
 
             # Duration
             dur = case.get("case_duration_seconds")

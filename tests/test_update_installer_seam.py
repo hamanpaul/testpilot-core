@@ -82,7 +82,8 @@ def test_update_delegates_to_installer_and_reconciles(tmp_path: Path) -> None:
     assert len(installer_calls) == 1, installer_calls
     env = installer_calls[0]
     assert env.get("TESTPILOT_REF") == "v0.4.0"
-    assert env.get("TESTPILOT_MANIFEST") == "/pkg/install-manifest.yaml"
+    # the packaged manifest is as old as this installation
+    assert "TESTPILOT_MANIFEST" not in env
     # uninstall only the dropped plugin
     uninstalls = [c for c in runner_calls if "uninstall" in c]
     assert any("old_plugin" in c for c in uninstalls), runner_calls
@@ -91,22 +92,13 @@ def test_update_delegates_to_installer_and_reconciles(tmp_path: Path) -> None:
     assert not any("install" in c and "uninstall" not in c and "-r" not in c for c in runner_calls), runner_calls
 
 
-def test_update_verify_failure_triggers_rollback(tmp_path: Path) -> None:
-    """I3 + CRITICAL: plugin health failure in post-update verify rolls back offline."""
+def test_update_verify_failure_exits_nonzero(tmp_path: Path, capsys) -> None:
+    """A failed plugin health check after the update is reported; nothing calls pip."""
     venv = _setup_venv(tmp_path)
     target_python = venv / "bin" / "python"
     target_python.parent.mkdir(parents=True)
     target_python.write_text("", encoding="utf-8")
-    # Pre-create the snapshot so rollback uses it.
-    share = tmp_path / "share"
-    share.mkdir()
-    last_good = share / ".last-good.txt"
-    last_good.write_text("wifi_llapi==0.3.0\n")
-    wheel_cache = share / ".wheel-cache"
-    wheel_cache.mkdir()
-
     runner_calls: list[list[str]] = []
-
     child_calls: list[tuple[list[str], dict]] = []
 
     def _child_runner(command: list[str], **kwargs) -> SimpleNamespace:
@@ -114,21 +106,15 @@ def test_update_verify_failure_triggers_rollback(tmp_path: Path) -> None:
         return SimpleNamespace(returncode=1, stdout="FAIL plugin health\n", stderr="")
 
     with patch.object(cli_mod, "_get_managed_venv", return_value=venv):
-        with patch.object(cli_mod, "_resolve_manifest", return_value=_fake_manifest(["wifi_llapi"])):
-            with patch.object(cli_mod, "_packaged_manifest_path", return_value=Path("/pkg/m.yaml")):
-                with patch.object(cli_mod, "_probe_installed_plugins", return_value={"wifi_llapi"}):
-                    with patch.object(cli_mod, "_last_good_path", return_value=last_good):
-                        with patch.object(cli_mod, "_wheel_cache_path", return_value=wheel_cache):
-                            with patch.object(cli_mod, "_snapshot_environment", return_value=None):
-                                with pytest.raises(SystemExit) as exc:
-                                    _handle_update(
-                                        "main",
-                                        runner=lambda args: runner_calls.append(args) or 0,
-                                        installer=lambda env: 0,
-                                        verifier=lambda: cli_mod._verify_after_update(
-                                            runner=_child_runner
-                                        ),
-                                    )
+        with patch.object(cli_mod, "_probe_installed_plugins", return_value={"wifi_llapi"}):
+            with patch.object(cli_mod, "_resolve_manifest", return_value=_fake_manifest(["wifi_llapi"])):
+                with pytest.raises(SystemExit) as exc:
+                    _handle_update(
+                        "main",
+                        runner=lambda args: runner_calls.append(args) or 0,
+                        installer=lambda env: 0,
+                        verifier=lambda: cli_mod._verify_after_update(runner=_child_runner),
+                    )
 
     assert exc.value.code != 0
     assert child_calls == [
@@ -137,19 +123,10 @@ def test_update_verify_failure_triggers_rollback(tmp_path: Path) -> None:
             {"capture_output": True, "text": True, "timeout": 60},
         )
     ]
-    rollback = [c for c in runner_calls if "install" in c and "-r" in c]
-    assert rollback, f"rollback install not invoked: {runner_calls}"
-    rb = rollback[0]
-    # CRITICAL: rollback must be offline-only — never reachable to public PyPI.
-    assert "--no-index" in rb, f"rollback must use --no-index: {rb}"
-    assert "--find-links" in rb, f"rollback must use --find-links: {rb}"
-    assert str(wheel_cache) in rb, f"rollback must point --find-links at the wheel cache: {rb}"
-    assert str(last_good) in rb
-    # No pip install anywhere in the flow may omit --no-index (would risk a
-    # public-index reach / dependency confusion for private packages).
-    for c in runner_calls:
-        if "install" in c and "uninstall" not in c:
-            assert "--no-index" in c, f"every install must be offline-only: {c}"
+    assert runner_calls == []
+    captured = capsys.readouterr()
+    assert "FAIL plugin health" in captured.out
+    assert "did not pass verify-install" in captured.err
 
 
 def test_post_update_verifier_uses_managed_python_and_forwards_output(
@@ -227,117 +204,22 @@ def test_post_update_verifier_hides_runner_exception_text(
     assert "private-token-must-not-be-printed" not in err
 
 
-def test_rollback_failure_prints_manual_recovery_and_exits_nonzero(
-    tmp_path: Path, capsys
-) -> None:
-    """CRITICAL: when offline rollback fails (wheels unavailable), print a clear
-    manual-recovery message and exit nonzero — never silently retry online."""
-    venv = _setup_venv(tmp_path)
-    share = tmp_path / "share"
-    share.mkdir()
-    last_good = share / ".last-good.txt"
-    last_good.write_text("wifi_llapi==0.3.0\n")
-    wheel_cache = share / ".wheel-cache"
-    wheel_cache.mkdir()
-
+def test_installer_failure_keeps_the_previous_installation(tmp_path: Path, capsys) -> None:
+    """The installer puts the old environment back itself, so nothing else is touched."""
     runner_calls: list[list[str]] = []
-
-    def _runner(args: list[str]) -> int:
-        runner_calls.append(args)
-        # Rollback install fails (e.g. cached wheels missing for some deps).
-        if "install" in args and "-r" in args:
-            return 1
-        return 0
-
-    with patch.object(cli_mod, "_get_managed_venv", return_value=venv):
+    with patch.object(cli_mod, "_get_managed_venv", return_value=_setup_venv(tmp_path)):
         with patch.object(cli_mod, "_resolve_manifest", return_value=_fake_manifest(["wifi_llapi"])):
-            with patch.object(cli_mod, "_packaged_manifest_path", return_value=Path("/pkg/m.yaml")):
-                with patch.object(cli_mod, "_probe_installed_plugins", return_value={"wifi_llapi"}):
-                    with patch.object(cli_mod, "_last_good_path", return_value=last_good):
-                        with patch.object(cli_mod, "_wheel_cache_path", return_value=wheel_cache):
-                            with patch.object(cli_mod, "_snapshot_environment", return_value=None):
-                                with pytest.raises(SystemExit) as exc:
-                                    _handle_update(
-                                        "main",
-                                        runner=_runner,
-                                        installer=lambda env: 0,
-                                        verifier=lambda: False,
-                                    )
+            with pytest.raises(SystemExit) as exc:
+                _handle_update(
+                    "main",
+                    runner=lambda args: runner_calls.append(args) or 0,
+                    installer=lambda env: 1,
+                    verifier=lambda: True,
+                )
 
     assert exc.value.code != 0
-    err = capsys.readouterr().err
-    assert "install.sh --offline" in err, f"missing manual-recovery guidance: {err!r}"
-    # The offline rollback attempt still must have used --no-index.
-    rollback = [c for c in runner_calls if "install" in c and "-r" in c]
-    assert rollback and "--no-index" in rollback[0]
-
-
-def test_installer_failure_triggers_rollback(tmp_path: Path) -> None:
-    """No-compatible-release / installer abort mid-update must restore the prior
-    working set from the snapshot (installer may have swapped core before aborting),
-    never leave a half-updated venv, and exit nonzero."""
-    venv = _setup_venv(tmp_path)
-    share = tmp_path / "share"
-    share.mkdir()
-    last_good = share / ".last-good.txt"
-    last_good.write_text("wifi_llapi==0.3.0\n")
-    wheel_cache = share / ".wheel-cache"
-    wheel_cache.mkdir()
-
-    runner_calls: list[list[str]] = []
-
-    with patch.object(cli_mod, "_get_managed_venv", return_value=venv):
-        with patch.object(cli_mod, "_resolve_manifest", return_value=_fake_manifest(["wifi_llapi"])):
-            with patch.object(cli_mod, "_packaged_manifest_path", return_value=Path("/pkg/m.yaml")):
-                with patch.object(cli_mod, "_probe_installed_plugins", return_value={"wifi_llapi"}):
-                    with patch.object(cli_mod, "_last_good_path", return_value=last_good):
-                        with patch.object(cli_mod, "_wheel_cache_path", return_value=wheel_cache):
-                            with patch.object(cli_mod, "_snapshot_environment", return_value=None):
-                                with pytest.raises(SystemExit) as exc:
-                                    _handle_update(
-                                        "main",
-                                        runner=lambda args: runner_calls.append(args) or 0,
-                                        installer=lambda env: 1,  # installer aborts (e.g. no compatible release)
-                                        verifier=lambda: True,
-                                    )
-
-    assert exc.value.code != 0
-    rollback = [c for c in runner_calls if "install" in c and "-r" in c]
-    assert rollback, f"installer-failure must roll back from snapshot: {runner_calls}"
-    assert "--no-index" in rollback[0], f"rollback must be offline-only: {rollback[0]}"
-    assert str(wheel_cache) in rollback[0]
-
-
-def test_wheel_cache_path_respects_testpilot_home(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The offline rollback wheel cache lives under TESTPILOT_HOME."""
-    home = tmp_path / "custom-home"
-    monkeypatch.setenv("TESTPILOT_HOME", str(home))
-
-    path = cli_mod._wheel_cache_path()
-
-    assert path == home / ".wheel-cache"
-    assert path.parent == cli_mod._get_managed_venv().parent
-
-
-def test_last_good_path_respects_testpilot_home(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """I-important2: the rollback snapshot must live under TESTPILOT_HOME.
-
-    Regression: ``_last_good_path()`` hardcoded ``~/.local/share/testpilot`` even
-    though ``_get_managed_venv()`` honors TESTPILOT_HOME, so the snapshot and the
-    venv it describes could diverge.
-    """
-    home = tmp_path / "custom-home"
-    monkeypatch.setenv("TESTPILOT_HOME", str(home))
-
-    path = cli_mod._last_good_path()
-
-    assert path == home / ".last-good.txt"
-    # And it shares the same base as the managed venv it snapshots.
-    assert path.parent == cli_mod._get_managed_venv().parent
+    assert runner_calls == []
+    assert "the previous installation was kept" in capsys.readouterr().err
 
 
 def test_resolve_manifest_returns_object_or_none() -> None:
@@ -345,7 +227,7 @@ def test_resolve_manifest_returns_object_or_none() -> None:
     m = cli_mod._resolve_manifest("main")
     assert m is not None
     assert isinstance(m, InstallManifest)
-    assert any(p.name == "wifi_llapi" for p in m.plugins)
+    assert m.core.distribution == "testpilot-core"
 
 
 def test_resolve_manifest_none_when_unresolvable() -> None:

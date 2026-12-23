@@ -1,21 +1,17 @@
 id: sdk-missing
 name: sdk-missing
-topology:
-  devices:
-    none:
-      role: none
-      transport: none
 steps:
 - id: probe
   action: run
-  target: core
 pass_criteria:
 - see expect
 probe:
   do:
     api_version: ''
+  args: []
+  files: {}
 expect:
-  exit: nonzero
+  exit: 2
   hooks: []
   output:
   - must declare api_version

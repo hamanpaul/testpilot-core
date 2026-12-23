@@ -29,6 +29,27 @@ def staged_marker(plugin_name: str) -> str:
     return f"{_MARKER_PREFIX}{plugin_name}{_MARKER_SUFFIX}"
 
 
+def staged_from(text: str) -> tuple[str | None, str]:
+    """Split a testbed file into (plugin it was staged for, content)."""
+    first, _, body = text.partition("\n")
+    if first.startswith(_MARKER_PREFIX) and (first + "\n").endswith(_MARKER_SUFFIX):
+        return first[len(_MARKER_PREFIX) : -len(_MARKER_SUFFIX) + 1], body
+    return None, text
+
+
+def effective_testbed(plugin_dir: Path, plugin_name: str, configs_dir: Path) -> Path | None:
+    """The testbed file this plugin runs with: its staged template, else the operator's own file.
+
+    A file staged for another plugin is never handed to this one.
+    """
+    if (plugin_dir / PLUGIN_TESTBED_TEMPLATE).is_file():
+        return stage_plugin_testbed(plugin_dir, plugin_name, configs_dir)
+    own = configs_dir / EFFECTIVE_TESTBED
+    if own.is_file() and staged_from(own.read_text(encoding="utf-8"))[0] is None:
+        return own
+    return None
+
+
 def stage_plugin_testbed(
     plugin_dir: Path,
     plugin_name: str,

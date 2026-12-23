@@ -241,6 +241,8 @@ Usage: testpilot [OPTIONS] COMMAND [ARGS]...
   apply identically. PLUGIN_PATH may be absolute or relative; a registered
   plugin name always takes precedence over a same-named directory.
 
+  To write a plugin, read the file that 'testpilot skill' names.
+
 Options:
   --version         Show version and exit.
   -v, --verbose     Enable debug logging.
@@ -253,10 +255,12 @@ Options:
   --help            Show this message and exit.
 
 Commands:
+  agent-check     Try an agent CLI once in the sandbox, with your own login.
   install-doctor  Check manifest plugin API-compat against installed core...
   list-cases      List test cases for a plugin.
   list-plugins    List available test plugins.
   run             Run tests for a plugin.
+  skill           Print the path of the guide for writing a plugin.
 <!-- END: cli-help marker="testpilot-help" -->
 <!-- testpilot-help:end -->
 
@@ -280,6 +284,8 @@ Usage: testpilot [OPTIONS] COMMAND [ARGS]...
   apply identically. PLUGIN_PATH may be absolute or relative; a registered
   plugin name always takes precedence over a same-named directory.
 
+  To write a plugin, read the file that 'testpilot skill' names.
+
 Options:
   --version         Show version and exit.
   -v, --verbose     Enable debug logging.
@@ -292,10 +298,12 @@ Options:
   --help            Show this message and exit.
 
 Commands:
+  agent-check     Try an agent CLI once in the sandbox, with your own login.
   install-doctor  Check manifest plugin API-compat against installed core...
   list-cases      List test cases for a plugin.
   list-plugins    List available test plugins.
   run             Run tests for a plugin.
+  skill           Print the path of the guide for writing a plugin.
 <!-- END: cli-help marker="testpilot-update-help" -->
 <!-- testpilot-update-help:end -->
 

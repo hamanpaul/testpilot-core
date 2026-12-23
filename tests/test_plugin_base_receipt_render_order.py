@@ -21,7 +21,7 @@ class _UnstringifiableOutput:
 
 class _OutputLookupTrap(Mapping[str, Any]):
     def __init__(self, receipt: Mapping[str, Any]) -> None:
-        self._values = {"success": True, "metadata": receipt}
+        self._values = {"success": True, "transport_result": receipt}
 
     def __getitem__(self, key: str) -> Any:
         if key == "output":
@@ -95,7 +95,7 @@ def test_direct_pipeline_classifies_receipt_before_stringifying_output() -> None
     plugin = _DirectPlugin(
         {
             "success": True,
-            "metadata": _accepted_receipt(),
+            "transport_result": _accepted_receipt(),
             "output": _UnstringifiableOutput(),
         }
     )

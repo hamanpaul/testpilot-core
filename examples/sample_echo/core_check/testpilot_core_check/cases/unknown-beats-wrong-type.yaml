@@ -1,0 +1,29 @@
+id: unknown-beats-wrong-type
+name: unknown-beats-wrong-type
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    cases:
+    - a
+    - b
+    a.execute_step:
+      outcome: unknown
+  args: []
+  files: {}
+expect:
+  exit: 3
+  status:
+  - aborted
+  rows:
+  - - a
+    - 1
+    - Fail
+    - FailEnv
+  hooks:
+  - a.setup_env.1
+  - a.verify_env.1
+  - a.execute_step.1

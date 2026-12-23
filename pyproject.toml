@@ -6,12 +6,8 @@ readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.11"
 dependencies = [
-    "pyyaml>=6.0",
     "click>=8.1,<8.4",
-    "rich>=13.0",
-    "openpyxl>=3.1",
-    "ruamel.yaml>=0.17.21",
-    "github-copilot-sdk>=0.1.23,<0.2",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
@@ -19,6 +15,7 @@ dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",
     "ruff>=0.4",
+    "ruamel.yaml>=0.17.21",  # scripts/wifi_llapi_strip_oracle_metadata.py
 ]
 
 [project.scripts]
@@ -36,7 +33,10 @@ pattern = "(?P<version>.+)"
 packages = ["src/testpilot"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"skills/testpilot-normal-test" = "testpilot/_skills/testpilot-normal-test"
+"skills/testpilot-plugin-authoring" = "testpilot/_skills/testpilot-plugin-authoring"
+"docs/plugin-dev-guide.md" = "testpilot/_skills/testpilot-plugin-authoring/references/plugin-dev-guide.md"
+"docs/migration-2.0.md" = "testpilot/_skills/testpilot-plugin-authoring/references/migration-2.0.md"
+"plugins/_template" = "testpilot/_skills/testpilot-plugin-authoring/assets/plugin-template/testpilot_my_plugin"
 "install-manifest.yaml" = "testpilot/_install/install-manifest.yaml"
 "scripts/install.sh" = "testpilot/_install/install.sh"
 
@@ -52,4 +52,5 @@ pythonpath = ["src", "."]
 dev = [
     "pytest>=9.1.0",
     "pytest-cov>=7.1.0",
+    "ruamel.yaml>=0.17.21",
 ]

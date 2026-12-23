@@ -1,0 +1,28 @@
+id: block-open
+name: block-open
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    template: '@WORK@/t.md'
+  args: []
+  files:
+    t.md: '{{status}}
+
+      {{#rows}}
+
+      {{case_id}}
+
+      '
+expect:
+  exit: 0
+  rows:
+  - - a
+    - 1
+    - Pass
+    - ''
+  report:
+  - 't.md: line 2: {{#rows}} is never closed'

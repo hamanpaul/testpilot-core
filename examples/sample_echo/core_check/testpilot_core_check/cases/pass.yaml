@@ -1,18 +1,14 @@
 id: pass
 name: pass
-topology:
-  devices:
-    none:
-      role: none
-      transport: none
 steps:
 - id: probe
   action: run
-  target: core
 pass_criteria:
 - see expect
 probe:
   do: {}
+  args: []
+  files: {}
 expect:
   exit: 0
   hooks:
@@ -21,5 +17,12 @@ expect:
   - a.execute_step.1
   - a.evaluate.1
   - a.teardown.1
-  output:
-  - '[''a'', True]'
+  rows:
+  - - a
+    - 1
+    - Pass
+    - ''
+  status:
+  - ok
+  report:
+  - '| a | 0.0 s | 1 | Pass | — |'

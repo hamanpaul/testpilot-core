@@ -173,7 +173,17 @@ def load_plugin_project(path: str | Path) -> tuple[str, PluginBase]:
             f"(expected 'module:Attribute')"
         )
 
-    module = _import_from_project(module_name, project_root)
+    from testpilot.api import API_VERSION
+    from testpilot.core.plugin_loader import _check_api_compat, incompatible_import
+
+    try:
+        module = _import_from_project(module_name, project_root)
+    except PluginProjectError as exc:
+        cause = exc.__cause__
+        error = incompatible_import(name, cause, API_VERSION) if isinstance(cause, ImportError) else None
+        if error is None:
+            raise
+        raise error from cause
     plugin_cls = getattr(module, attribute, None)
     if plugin_cls is None:
         raise PluginProjectError(
@@ -186,9 +196,6 @@ def load_plugin_project(path: str | Path) -> tuple[str, PluginBase]:
 
     # Same SDK-compat contract as registry mode — path mode must not become a
     # way to sidestep the API version gate.
-    from testpilot.api import API_VERSION
-    from testpilot.core.plugin_loader import _check_api_compat
-
     _check_api_compat(name, getattr(plugin_cls, "api_version", None), API_VERSION)
 
     try:

@@ -1,14 +1,8 @@
 id: step-false
 name: step-false
-topology:
-  devices:
-    none:
-      role: none
-      transport: none
 steps:
 - id: probe
   action: run
-  target: core
 pass_criteria:
 - see expect
 probe:
@@ -16,11 +10,14 @@ probe:
     execute_step:
       success: false
       output: ''
+  args: []
+  files: {}
 expect:
-  output:
-  - '[''a'', False]'
-  hooks:
-  - a.setup_env.1
-  - a.verify_env.1
-  - a.execute_step.1
-  - a.teardown.1
+  exit: 1
+  rows:
+  - - a
+    - 1
+    - Fail
+    - FailTest
+  status:
+  - ok

@@ -1,19 +1,21 @@
 id: setup-false
 name: setup-false
-topology:
-  devices:
-    none:
-      role: none
-      transport: none
 steps:
 - id: probe
   action: run
-  target: core
 pass_criteria:
 - see expect
 probe:
   do:
     setup_env: false
+  args: []
+  files: {}
 expect:
-  output:
-  - '[''a'', False]'
+  exit: 1
+  rows:
+  - - a
+    - 1
+    - Fail
+    - FailEnv
+  status:
+  - ok

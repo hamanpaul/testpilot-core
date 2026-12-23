@@ -1,0 +1,20 @@
+id: repeat-stops-on-unknown
+name: repeat-stops-on-unknown
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    execute_step:
+      success: true
+      outcome: unknown
+  args:
+  - --repeat
+  - '5'
+  files: {}
+expect:
+  exit: 3
+  status:
+  - aborted

@@ -21,21 +21,6 @@ def test_case_validation_error_in_all():
     assert "CaseValidationError" in api.__all__
 
 
-def test_case_d_number_in_all():
-    assert "case_d_number" in api.__all__
-
-
-def test_case_d_number_importable():
-    assert hasattr(api, "case_d_number")
-    assert callable(api.case_d_number)
-
-
-def test_case_d_number_basic():
-    assert api.case_d_number("D042") == "D042"
-    assert api.case_d_number("wifi_llapi-D001-foo") == "D001"
-    assert api.case_d_number("no_number") == ""
-
-
 def test_run_one_case_in_all():
     assert "run_one_case" in api.__all__
 

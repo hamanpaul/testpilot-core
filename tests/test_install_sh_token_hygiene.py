@@ -5,7 +5,7 @@ These tests encode the contract for the rewritten installer:
 - Uses GH_TOKEN env var (not set -x)
 - No editable plugin paths
 - Has --offline branch with --no-index
-- Installs core first, then plugins with --no-deps
+- Installs core and plugins in one resolver transaction
 """
 import pathlib
 
@@ -51,8 +51,10 @@ def test_has_offline_branch():
     assert "--offline" in SH and "--no-index" in SH
 
 
-def test_installs_core_then_plugins_no_deps():
-    assert "--no-deps" in SH
+def test_installs_core_and_plugins_in_one_resolver_transaction():
+    # A plugin brings its own dependencies, and its pin on core must be checked.
+    assert "--no-deps" not in SH
+    assert SH.count('"${SPEC[@]}"') == 2  # the uv branch and the pip branch
 
 
 def test_invokes_legacy_migration():
@@ -60,28 +62,3 @@ def test_invokes_legacy_migration():
     assert "install-migrate" in SH
     # best-effort: the migration call must not abort the install (|| true)
     assert "install-migrate || true" in SH
-
-
-def test_serialwrap_installed_with_deps():
-    # I4: serialwrap is public and does NOT depend on testpilot-core, so it must
-    # be installed WITH its dependencies. The install helper takes a `with_deps`
-    # flag; serialwrap must request deps (true), unlike plugins.
-    import re
-
-    sw_call = re.search(
-        r'_install_pkg_online\s+"\$SERIALWRAP_REPO"\s+"\$SERIALWRAP_VERSION"\s+"serialwrap"\s+"(\w+)"',
-        SH,
-    )
-    assert sw_call is not None, "serialwrap install call not found"
-    assert sw_call.group(1) == "true", (
-        f"serialwrap must be installed WITH deps (with_deps=true), got {sw_call.group(1)!r}"
-    )
-
-    # Plugins must still use the no-deps path.
-    plugin_call = re.search(
-        r'_install_pkg_online\s+"\$prepo"\s+"\$USE_VER"\s+"plugin:\$\{pname\}"\s+"(\w+)"',
-        SH,
-    )
-    assert plugin_call is not None and plugin_call.group(1) == "false", (
-        "plugins must keep the no-deps (with_deps=false) path"
-    )

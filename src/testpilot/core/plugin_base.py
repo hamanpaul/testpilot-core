@@ -7,25 +7,11 @@ from collections.abc import Mapping
 import inspect
 from pathlib import Path
 import re
-from typing import Any, ClassVar, Sequence
+from typing import Any, Sequence
 
-from testpilot.core.case_utils import case_matches_requested_ids, stringify_step_command
-from testpilot.core.cleanup_result import (
-    cleanup_exception_result,
-    cleanup_failure_snapshot,
-    has_unknown_transport_outcome,
-    normalize_cleanup_result,
-    project_transport_evidence,
-)
+from testpilot.core.case_utils import case_matches_requested_ids
 from testpilot.core.prepared_run import PreparedRun
-from testpilot.core.role_plan import CaptureRolePlanRequest
-from testpilot.core.run_start_gate import (
-    PrepareRunAfterCaptureContext,
-    PrepareRunGateResult,
-    RunCapability,
-    RunCapabilityAdmissionOutcome,
-    admit_run_capabilities,
-)
+from testpilot.core.results import CaseSelectionError
 
 _ABORT_REASON_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
 _DEFAULT_PLUGIN_ABORT_REASON = "plugin_failure_abort"
@@ -47,8 +33,6 @@ class PluginBase(ABC):
     """
 
     api_version: str | None = None
-    required_run_capabilities: ClassVar[frozenset[RunCapability]] = frozenset()
-    capture_role_plan_request: ClassVar[CaptureRolePlanRequest | None] = None
 
     @property
     @abstractmethod
@@ -225,6 +209,15 @@ class PluginBase(ABC):
             "actions": [],
         }
 
+    def request_takeover(self, case: dict[str, Any], failure: dict[str, Any], topology: Any) -> Any:
+        """Ask for an agent after setup_env or verify_env returned False on the last attempt.
+
+        Return a TakeoverRequest, or None to let the case fail as it stands. Core
+        calls verify_env again afterwards; what the agent says is never a result.
+        """
+        del case, failure, topology
+        return None
+
     # -- optional case-level hooks --------------------------------------------
 
     def validate_case(self, case: dict[str, Any]) -> None:
@@ -275,13 +268,6 @@ class PluginBase(ABC):
         """
         return None
 
-    def report_formats(self) -> list[str]:
-        """Return the output formats this plugin supports.
-
-        Defaults to ['xlsx']. Plugins may override to add 'md', 'json', etc.
-        """
-        return ["xlsx"]
-
     def create_runner(self) -> Any:
         """Return a runner that owns the full run loop, or None.
 
@@ -290,252 +276,38 @@ class PluginBase(ABC):
         """
         return None
 
+    #: Dotted testbed keys whose values may be copied into the run record.
+    testbed_report_keys: tuple[str, ...] = ()
+
+    def report_template(self) -> Path | None:
+        """Path of a ``.md`` or ``.html`` template that core fills, or None."""
+        return None
+
+    def report_fields(self, row: dict[str, Any] | None) -> dict[str, Any]:
+        """Values for ``{{plugin.<name>}}``: called with None for the run, then once per row."""
+        del row
+        return {}
+
     def prepare_run(self, case_ids: Sequence[str] | None) -> PreparedRun:
         """Discover and optionally filter cases without mutating source files."""
         cases = self.discover_cases()
         if case_ids:
-            requested_ids = {str(case_id).strip() for case_id in case_ids if str(case_id).strip()}
-            cases = [
-                case for case in cases
-                if case_matches_requested_ids(case, requested_ids)
-            ]
+            wanted = [str(case_id).strip() for case_id in case_ids]
+            unknown = [w for w in wanted if not any(case_matches_requested_ids(c, {w}) for c in cases)]
+            if unknown:
+                raise CaseSelectionError(
+                    f"no such case: {', '.join(unknown)}; see 'testpilot list-cases {self.name}'"
+                )
+            cases = [case for case in cases if case_matches_requested_ids(case, set(wanted))]
         return PreparedRun(cases=cases, artifacts={})
-
-    def prepare_run_after_capture(
-        self,
-        prepared: PreparedRun,
-        context: PrepareRunAfterCaptureContext,
-    ) -> PrepareRunGateResult | None:
-        """Optionally validate identities after strict capture and before version probes.
-
-        The default is a no-op for existing plugins. A plugin that requires the
-        gate must declare ``RunCapability.STRICT_CAPTURE_BINDING`` and override
-        this method; Core rejects a missing or non-typed result before proceeding.
-        """
-        del prepared, context
-        return None
 
     # -- optional overridable pipeline -----------------------------------------
 
-    def run_pipeline(
-        self,
-        case: dict[str, Any],
-        topology: Any,
-    ) -> dict[str, Any]:
-        """Execute the full case pipeline: setup → verify → steps → evaluate → teardown.
+    def run_pipeline(self, case: dict[str, Any], topology: Any) -> dict[str, Any]:
+        """Run one attempt of *case* with the same contract as a full run.
 
-        Plugins may override this to customise execution order or add
-        additional phases.  The default implementation mirrors the
-        ExecutionEngine contract.
+        Setup, verify, steps, evaluate and teardown, without retry, hooks or files.
         """
-        admission = admit_run_capabilities(
-            self,
-            None,
-            default_gate_hook=PluginBase.prepare_run_after_capture,
-        )
-        if admission.outcome is not RunCapabilityAdmissionOutcome.LEGACY:
-            raise RuntimeError("strict run requires Core-owned context-bearing lifecycle")
+        from testpilot.core.execution_engine import ExecutionEngine
 
-        commands: list[str] = []
-        outputs: list[str] = []
-        verdict = False
-        comment = ""
-
-        runtime_case = dict(case)
-        runtime_case.pop("_last_failure", None)
-        runtime_case["_attempt_index"] = 1
-
-        def current_failure_snapshot() -> Mapping[str, Any] | None:
-            failure = runtime_case.get("_last_failure")
-            if not isinstance(failure, Mapping):
-                return None
-            if failure.get("case_id") != str(runtime_case.get("id", "")):
-                return None
-            attempt_index = failure.get("attempt_index")
-            if (
-                not isinstance(attempt_index, int)
-                or isinstance(attempt_index, bool)
-                or attempt_index != 1
-            ):
-                return None
-            return failure
-
-        def current_explicit_failure_abort() -> tuple[bool, str, bool, Mapping[str, Any] | None]:
-            failure = current_failure_snapshot()
-            if failure is None or failure.get("abort_run") is not True:
-                return False, "", False, None
-
-            raw_reason = failure.get("abort_reason") or failure.get("reason_code")
-            reason = str(raw_reason or _DEFAULT_PLUGIN_ABORT_REASON).strip()[:128]
-            if _ABORT_REASON_PATTERN.fullmatch(reason) is None:
-                reason = _DEFAULT_PLUGIN_ABORT_REASON
-            return True, reason, failure.get("skip_teardown") is True, dict(failure)
-
-        unknown_outcome = False
-        plugin_abort_run = False
-        plugin_abort_reason = ""
-        skip_teardown = False
-        plugin_failure_snapshot: Mapping[str, Any] | None = None
-        transport_evidence: dict[str, Any] = {}
-        cleanup_result: dict[str, Any] | None = None
-        try:
-            if not self.setup_env(runtime_case, topology):
-                comment = "setup_env failed"
-                failure = current_failure_snapshot()
-                unknown_outcome = has_unknown_transport_outcome(failure)
-                transport_evidence = project_transport_evidence(failure)
-                (
-                    plugin_abort_run,
-                    plugin_abort_reason,
-                    skip_teardown,
-                    plugin_failure_snapshot,
-                ) = current_explicit_failure_abort()
-            elif not self.verify_env(runtime_case, topology):
-                comment = "env_verify gate failed"
-                failure = current_failure_snapshot()
-                unknown_outcome = has_unknown_transport_outcome(failure)
-                transport_evidence = project_transport_evidence(failure)
-                (
-                    plugin_abort_run,
-                    plugin_abort_reason,
-                    skip_teardown,
-                    plugin_failure_snapshot,
-                ) = current_explicit_failure_abort()
-            else:
-                step_results: dict[str, Any] = {}
-                raw_steps = runtime_case.get("steps", [])
-                steps = raw_steps if isinstance(raw_steps, list) else []
-                for step in steps:
-                    step_data = dict(step) if isinstance(step, dict) else {"id": "step", "command": str(step)}
-                    step_id = str(step_data.get("id", "step"))
-                    cmd = stringify_step_command(step_data.get("command"))
-                    # Keep commands/outputs index-aligned per step: a step with no
-                    # command text or no output (e.g. a station verb with no key=value
-                    # lines) still occupies its slot in BOTH lists, otherwise every
-                    # later entry shifts up by one and evidence gets attributed to
-                    # the wrong step (2026-09-17 EIT bench D259/D402 trace misread).
-                    commands.append(cmd)
-                    result = self.execute_step(runtime_case, step_data, topology)
-                    failure = current_failure_snapshot()
-                    if has_unknown_transport_outcome(result, failure):
-                        unknown_outcome = True
-                        transport_evidence = project_transport_evidence(
-                            result,
-                            failure,
-                        )
-                        outputs.append("")
-                        comment = f"command outcome unknown: {step_id}"
-                        break
-                    step_results[step_id] = result
-                    outputs.append(str(result.get("output", "")).strip())
-                    if not result.get("success", False):
-                        comment = f"step failed: {step_id}"
-                        (
-                            plugin_abort_run,
-                            plugin_abort_reason,
-                            skip_teardown,
-                            plugin_failure_snapshot,
-                        ) = current_explicit_failure_abort()
-                        break
-
-                if not comment:
-                    verdict = self.evaluate(runtime_case, {"steps": step_results})
-                    if not verdict:
-                        comment = "pass_criteria not satisfied"
-                        (
-                            plugin_abort_run,
-                            plugin_abort_reason,
-                            skip_teardown,
-                            plugin_failure_snapshot,
-                        ) = current_explicit_failure_abort()
-
-        except Exception as exc:
-            failure = current_failure_snapshot()
-            unknown_outcome = has_unknown_transport_outcome(exc, failure)
-            transport_evidence = project_transport_evidence(exc, failure)
-            comment = "command outcome unknown" if unknown_outcome else f"exception: {exc}"
-            (
-                plugin_abort_run,
-                plugin_abort_reason,
-                skip_teardown,
-                plugin_failure_snapshot,
-            ) = current_explicit_failure_abort()
-        finally:
-            unknown_outcome = unknown_outcome or has_unknown_transport_outcome(
-                current_failure_snapshot()
-            )
-            if not unknown_outcome and not skip_teardown:
-                try:
-                    cleanup_result = normalize_cleanup_result(
-                        self.teardown(runtime_case, topology)
-                    )
-                except Exception:
-                    cleanup_result = cleanup_exception_result()
-
-        result_payload: dict[str, Any] = {
-            "verdict": verdict,
-            "comment": comment,
-            "commands": commands,
-            "outputs": outputs,
-        }
-        if unknown_outcome:
-            result_payload.update(
-                {
-                    "verdict": False,
-                    "comment": comment or "command outcome unknown",
-                    "failure_snapshot": {
-                        "case_id": str(runtime_case.get("id", "")),
-                        "attempt_index": 1,
-                        "category": "environment",
-                        "reason_code": "command_outcome_unknown",
-                        "comment": comment or "command outcome unknown",
-                        "transport_result": transport_evidence,
-                    },
-                    "diagnostic_status": "FailEnv",
-                    "abort_run": True,
-                    "abort_reason": "command_outcome_unknown",
-                    "transport_result": transport_evidence,
-                }
-            )
-        elif cleanup_result is not None:
-            snapshot = cleanup_failure_snapshot(
-                cleanup_result,
-                case_id=runtime_case.get("id", ""),
-                attempt_index=1,
-            )
-            result_payload.update(
-                {
-                    "verdict": False,
-                    "comment": cleanup_result["comment"],
-                    "failure_snapshot": snapshot,
-                    "diagnostic_status": "FailEnv",
-                    "abort_run": True,
-                    "abort_reason": cleanup_result["reason_code"],
-                    "transport_result": dict(cleanup_result["transport_result"]),
-                }
-            )
-        elif plugin_abort_run and plugin_failure_snapshot is not None:
-            category = str(plugin_failure_snapshot.get("category", "")).strip().lower()
-            if category in {"environment", "session"}:
-                diagnostic_status = "FailEnv"
-            elif category in {"configuration", "config"}:
-                diagnostic_status = "FailConfig"
-            elif category in {"test", "semantic"}:
-                diagnostic_status = "FailTest"
-            else:
-                diagnostic_status = "Inconclusive"
-            transport_evidence = project_transport_evidence(
-                transport_evidence,
-                plugin_failure_snapshot,
-            )
-            result_payload.update(
-                {
-                    "verdict": False,
-                    "failure_snapshot": dict(plugin_failure_snapshot),
-                    "diagnostic_status": diagnostic_status,
-                    "abort_run": True,
-                    "abort_reason": plugin_abort_reason,
-                    "transport_result": transport_evidence,
-                }
-            )
-        return result_payload
+        return ExecutionEngine(topology).run_single_attempt(self, case)

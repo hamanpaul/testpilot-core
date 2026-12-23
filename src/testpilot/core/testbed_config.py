@@ -16,19 +16,22 @@ class TestbedConfig:
     """解析 testbed.yaml，提供裝置設定與變數替換。"""
     __test__ = False
 
-    def __init__(self, config_path: Path | str) -> None:
-        self.path = Path(config_path)
+    def __init__(self, config_path: Path | str | None) -> None:
+        self.path = None if config_path is None else Path(config_path)
+        self.source_text: str | None = None
         self._raw: dict[str, Any] = {}
         self._data: dict[str, Any] = {}
         self._variables: dict[str, str] = {}
         self.load()
 
     def load(self) -> None:
-        if not self.path.exists():
-            log.warning("testbed config not found: %s", self.path)
+        if self.path is None:  # the plugin has no testbed
             return
-        with open(self.path, "r", encoding="utf-8") as f:
-            raw = yaml.safe_load(f)
+        if not self.path.exists():
+            log.debug("testbed config not found: %s", self.path)  # run.json records which file was used
+            return
+        self.source_text = self.path.read_text(encoding="utf-8")
+        raw = yaml.safe_load(self.source_text)
         self._raw = raw if isinstance(raw, dict) else {}
         self._data = self._raw.get("testbed", self._raw)
         self._variables = {

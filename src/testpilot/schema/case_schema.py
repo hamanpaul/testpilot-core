@@ -12,13 +12,13 @@ import yaml
 log = logging.getLogger(__name__)
 
 # 必要的頂層欄位
-REQUIRED_TOP_KEYS = {"id", "name", "topology", "steps", "pass_criteria"}
+REQUIRED_TOP_KEYS = {"id", "name", "steps", "pass_criteria"}
 
 # topology 必要欄位
 REQUIRED_TOPOLOGY_KEYS = {"devices"}
 
 # step 必要欄位
-REQUIRED_STEP_KEYS = {"id", "action", "target"}
+REQUIRED_STEP_KEYS = {"id"}
 class CaseValidationError(Exception):
     """Test case YAML 驗證失敗。"""
 
@@ -136,18 +136,17 @@ def validate_case(case: dict[str, Any], source: Path | str = "<unknown>") -> Non
     if missing:
         raise CaseValidationError(f"{source}: missing required keys: {missing}")
 
-    # topology
-    topo = case["topology"]
-    if not isinstance(topo, dict):
-        raise CaseValidationError(f"{source}: topology must be a mapping")
-    topo_missing = REQUIRED_TOPOLOGY_KEYS - set(topo.keys())
-    if topo_missing:
-        raise CaseValidationError(f"{source}: topology missing keys: {topo_missing}")
-
-    # devices
-    devices = topo["devices"]
-    if not isinstance(devices, dict) or not devices:
-        raise CaseValidationError(f"{source}: topology.devices must be a non-empty mapping")
+    # topology is optional; one that is given must be complete
+    if "topology" in case:
+        topo = case["topology"]
+        if not isinstance(topo, dict):
+            raise CaseValidationError(f"{source}: topology must be a mapping")
+        topo_missing = REQUIRED_TOPOLOGY_KEYS - set(topo.keys())
+        if topo_missing:
+            raise CaseValidationError(f"{source}: topology missing keys: {topo_missing}")
+        devices = topo["devices"]
+        if not isinstance(devices, dict) or not devices:
+            raise CaseValidationError(f"{source}: topology.devices must be a non-empty mapping")
 
     # steps
     steps = case["steps"]
@@ -160,6 +159,8 @@ def validate_case(case: dict[str, Any], source: Path | str = "<unknown>") -> Non
         step_missing = REQUIRED_STEP_KEYS - set(step.keys())
         if step_missing:
             raise CaseValidationError(f"{source}: step[{i}] missing keys: {step_missing}")
+        if step.get("command") is None and not step.get("action"):
+            raise CaseValidationError(f"{source}: step[{i}] needs a command or an action")
         _validate_step_command(step, source=source, index=i)
         sid = step["id"]
         if sid in step_ids:
@@ -181,9 +182,10 @@ def load_cases_dir(
     *,
     validator: Callable[[dict[str, Any], Path | str], None] | None = None,
 ) -> list[dict[str, Any]]:
-    """載入 cases/ 目錄下所有 .yaml/.yml 檔（排除 _template）。"""
+    """載入 cases/ 目錄下所有 .yaml/.yml 檔（排除 _template）；任何一個檔壞掉就整批拒絕。"""
     cases_dir = Path(cases_dir)
     cases: list[dict[str, Any]] = []
+    problems: list[str] = []
     if not cases_dir.is_dir():
         return cases
     for p in sorted(cases_dir.glob("*.y*ml")):
@@ -191,6 +193,9 @@ def load_cases_dir(
             continue
         try:
             cases.append(load_case(p, validator=validator))
-        except Exception:
-            log.exception("failed to load case: %s", p)
+        except (CaseValidationError, OSError, ValueError, yaml.YAMLError) as exc:
+            text = str(exc)
+            problems.append(text if str(p) in text else f"{p}: {text}")
+    if problems:
+        raise CaseValidationError(f"{len(problems)} invalid case file(s):\n  " + "\n  ".join(problems))
     return cases

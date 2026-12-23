@@ -1,0 +1,28 @@
+id: evaluate-mapping
+name: evaluate-mapping
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    evaluate:
+      verdict: false
+  args: []
+  files: {}
+expect:
+  exit: 1
+  rows:
+  - - a
+    - 1
+    - Fail
+    - FailConfig
+  status:
+  - ok
+  hooks:
+  - a.setup_env.1
+  - a.verify_env.1
+  - a.execute_step.1
+  - a.evaluate.1
+  - a.teardown.1

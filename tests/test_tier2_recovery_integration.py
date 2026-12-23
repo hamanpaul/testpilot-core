@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 
 from testpilot.core import run_loop
-from testpilot.core.azure_auth import AzureAgentRuntime, AzureAgentState, AzureAgentStatus
 from testpilot.core.orchestrator import Orchestrator
 from testpilot.core.prepared_run import PreparedRun
 from testpilot.core.usage_ledger import UsageLedger
@@ -323,18 +322,6 @@ class _OneShotManager:
         )
 
 
-class _FailingOneShotManager(_OneShotManager):
-    def send_one_shot(
-        self,
-        request: Any,
-        prompt: str,
-        *,
-        timeout_seconds: float,
-    ) -> str:
-        self.calls.append((request, prompt, timeout_seconds))
-        raise RuntimeError("opaque-one-shot-secret-sentinel")
-
-
 class _InvalidOneShotManager(_OneShotManager):
     def send_one_shot(
         self,
@@ -363,10 +350,7 @@ class _IntegrationOrchestrator(Orchestrator):
         self.run_backend = _RunBackend()
         self._run_handle = None
         self.session_manager = _OneShotManager()
-        self.agent_runtime = AzureAgentRuntime(
-            AzureAgentStatus(AzureAgentState.AZURE_READY, deployment="azure-deployment"),
-            {"type": "azure", "base_url": "https://example.invalid", "api_key": "secret"},
-        )
+        self.agent_adapter = lambda prompt, *, timeout_seconds: self.session_manager.send_one_shot(None, prompt, timeout_seconds=timeout_seconds)
         self.usage_ledger = UsageLedger()
         self.agent_circuit_open = False
         self.agent_circuit_error_type = ""
@@ -386,87 +370,6 @@ class _IntegrationOrchestrator(Orchestrator):
     def _export_run_logs(self, **kwargs: Any) -> dict[str, str]:
         del kwargs
         return {}
-
-
-def test_core_run_loop_wires_one_shot_and_projects_bounded_audit(
-    tmp_path: Path,
-) -> None:
-    plugin = _Tier2Plugin()
-    orchestrator = _IntegrationOrchestrator(tmp_path, plugin)
-    provider_config = {
-        "type": "azure",
-        "base_url": "https://example.invalid",
-        "api_key": "provider-super-secret",
-    }
-
-    payload = run_loop.run(
-        orchestrator,
-        "fake",
-        None,
-        None,
-        provider_config=provider_config,
-    )
-
-    assert plugin.tier1_calls == 2
-    assert plugin.tier2_calls == 1
-    assert payload["tier2_remediation"]["agent_recovered_case_ids"] == ["D001"]
-    assert payload["tier2_remediation"]["audit"][0]["status"] == "verified"
-    assert payload["core_agent_analysis"]["status"] == "complete"
-    assert payload["core_cost_report"]["status"] == "complete"
-
-    one_shot_calls = orchestrator.session_manager.calls
-    recovery_calls = [item for item in one_shot_calls if "-remediate-" in item[0].session_id]
-    assert len(recovery_calls) == 1
-    request, prompt, timeout = recovery_calls[0]
-    assert request.session_id.endswith("-case-D001-remediate-1")
-    assert request.model == "azure-deployment"
-    assert request.reasoning_effort == "high"
-    assert request.provider["api_key"] == "secret"
-    assert "test steps" in prompt
-    assert timeout == 12.5
-
-    trace_path = next(tmp_path.glob("fake/reports/*/agent_trace/D001.json"))
-    trace_text = trace_path.read_text(encoding="utf-8")
-    trace = json.loads(trace_text)
-    assert [
-        item["decision_source"] for item in trace["remediation_history"]
-    ] == ["tier1-deterministic", "tier1-deterministic", "tier2-agent"]
-    assert trace["tier2_audit"][0]["verify_gate"]["passed"] is True
-    assert trace["agent_recovered"] is True
-    assert "provider_config" not in trace["selection_trace"]
-    assert "provider-super-secret" not in trace_text
-    assert "https://example.invalid" not in trace_text
-
-
-def test_one_shot_failure_is_loud_audited_redacted_and_fail_closed(
-    tmp_path: Path,
-    caplog: Any,
-) -> None:
-    plugin = _Tier2Plugin()
-    plugin.verify_results = [False, False]
-    orchestrator = _IntegrationOrchestrator(tmp_path, plugin)
-    orchestrator.session_manager = _FailingOneShotManager()
-
-    payload = run_loop.run(
-        orchestrator,
-        "fake",
-        None,
-        None,
-        provider_config={"api_key": "provider-super-secret"},
-    )
-
-    assert payload["agent_session_degraded"]["degraded"] is True
-    assert "provider-super-secret" not in json.dumps(payload)
-    assert "opaque-one-shot-secret-sentinel" not in json.dumps(payload)
-    assert "provider-super-secret" not in caplog.text
-    assert "opaque-one-shot-secret-sentinel" not in caplog.text
-    assert payload["tier2_remediation"]["agent_recovered_case_ids"] == []
-    assert payload["tier2_remediation"]["audit"] == []
-    assert plugin.tier2_calls == 0
-    trace_path = next(tmp_path.glob("fake/reports/*/agent_trace/D001.json"))
-    assert "opaque-one-shot-secret-sentinel" not in trace_path.read_text(
-        encoding="utf-8"
-    )
 
 
 def test_invalid_one_shot_plan_degrades_session_and_is_rejected(
@@ -497,7 +400,6 @@ def test_tier2_timeout_is_clamped_without_degrading_run(tmp_path: Path) -> None:
 
     recovery_calls = [
         item for item in orchestrator.session_manager.calls
-        if "-remediate-" in item[0].session_id
     ]
     assert len(recovery_calls) == 1
     assert recovery_calls[0][2] == 600.0

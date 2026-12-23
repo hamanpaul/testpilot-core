@@ -201,7 +201,6 @@ class FailureSnapshot:
     category: str = "inconclusive"
     reason_code: str = ""
     device: str = ""
-    band: str = ""
     command: str = ""
     output: str = ""
     evidence: list[str] = field(default_factory=list)
@@ -218,7 +217,6 @@ class RuntimeRemediationAction:
     executor_key: str
     description: str = ""
     device: str = ""
-    band: str = ""
     params: dict[str, Any] = field(default_factory=dict)
     safety_class: str = "safe_env"
     source: str = "builtin-fallback"
@@ -312,7 +310,6 @@ def _coerce_failure_snapshot(
         category=str(data.get("category", default_category) or default_category),
         reason_code=str(data.get("reason_code", "") or ""),
         device=str(data.get("device", "") or ""),
-        band=str(data.get("band", "") or ""),
         command=str(data.get("command", "") or ""),
         output=str(data.get("output", "") or ""),
         evidence=[str(item) for item in data.get("evidence", []) if str(item).strip()],
@@ -330,7 +327,6 @@ def _coerce_runtime_action(raw: Any, *, default_source: str) -> RuntimeRemediati
         executor_key=executor_key,
         description=str(data.get("description", "") or ""),
         device=str(data.get("device", "") or ""),
-        band=str(data.get("band", "") or ""),
         params=dict(params) if isinstance(params, Mapping) else {},
         safety_class=str(data.get("safety_class", "safe_env") or "safe_env"),
         source=str(data.get("source", default_source) or default_source),

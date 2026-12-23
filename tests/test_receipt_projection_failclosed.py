@@ -88,14 +88,14 @@ class _InfiniteKeyMapping(Mapping[str, Any]):
 
 class _UnrenderableAcceptedResult(Mapping[str, Any]):
     def __getitem__(self, key: str) -> Any:
-        if key == "metadata":
+        if key == "transport_result":
             return {"status": "accepted", "cmd_id": "accepted-render-id"}
         if key in {"command", "output"}:
             raise RuntimeError("synthetic command/output rendering secret-marker")
         raise KeyError(key)
 
     def __iter__(self) -> Iterator[str]:
-        return iter(("success", "metadata", "command", "output"))
+        return iter(("success", "transport_result", "command", "output"))
 
     def __len__(self) -> int:
         return 4
@@ -113,7 +113,7 @@ class _ReceiptPlugin(PluginBase):
         self,
         *,
         receipt: Any = None,
-        wrapper: str = "metadata",
+        wrapper: str = "transport_result",
         success: bool = True,
         exception: Exception | None = None,
     ) -> None:
@@ -180,7 +180,7 @@ class _UnrenderableResultPlugin(_ReceiptPlugin):
         return _UnrenderableAcceptedResult()
 
 
-@pytest.mark.parametrize("wrapper", ["metadata", "transport_result"])
+@pytest.mark.parametrize("wrapper", ["transport_result"])
 @pytest.mark.parametrize("success", [True, False])
 def test_unreadable_nested_mapping_aborts_engine_without_followup_io(
     wrapper: str,

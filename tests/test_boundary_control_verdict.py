@@ -7,7 +7,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from testpilot.core.case_utils import band_results, overall_case_status
 from testpilot.core.execution_engine import ExecutionEngine
 from testpilot.core.hook_policy import (
     HookContext,
@@ -428,27 +427,3 @@ class TestTimeoutVerdictBoundary:
 # ===================================================================
 # 4. Band-results boundary (case_utils)
 # ===================================================================
-
-class TestBandResultsBoundary:
-    """Pure band_results / overall_case_status edge cases."""
-
-    def test_verdict_true_multiband_all_pass(self) -> None:
-        r5, r6, r24 = band_results("Pass", ["5g", "6g", "2.4g"])
-        assert (r5, r6, r24) == ("Pass", "Pass", "Pass")
-
-    def test_verdict_false_multiband_all_fail(self) -> None:
-        r5, r6, r24 = band_results("Fail", ["5g", "6g", "2.4g"])
-        assert (r5, r6, r24) == ("Fail", "Fail", "Fail")
-
-    def test_verdict_true_with_unsupported_bands(self) -> None:
-        r5, r6, r24 = band_results("Pass", ["5g"])
-        assert r5 == "Pass"
-        assert r6 == "N/A"
-        assert r24 == "N/A"
-
-    def test_overall_case_status_mixed(self) -> None:
-        assert overall_case_status("Pass", "Fail", "N/A") == "Fail"
-        assert overall_case_status("Pass", "Pass", "N/A") == "Pass"
-        assert overall_case_status("N/A", "N/A", "N/A") == "Pass"
-        assert overall_case_status("Fail", "Fail", "Fail") == "Fail"
-        assert overall_case_status("Pass", "Pass", "Pass") == "Pass"

@@ -19,7 +19,7 @@ from urllib.request import url2pathname
 
 import click
 from dataclasses import dataclass
-from rich.table import Table
+from testpilot._plain import Table
 
 from testpilot import __version__
 from testpilot.cli_support import (
@@ -29,14 +29,11 @@ from testpilot.cli_support import (
     run_command_guidance,
     run_plugin_cases,
 )
-from testpilot.core.azure_auth import (
-    AzureAgentState,
-    resolve_azure_agent_runtime,
-)
 from testpilot.core.plugin_loader import PluginLoader
 
 # Expected under ~/.agents/skills/ — the Copilot agent skill directory for normal-test runs.
-_SKILL_NAME = "testpilot-normal-test"
+_SKILL_NAME = "testpilot-plugin-authoring"
+_SKILL_HINT = "To write one, read the file that 'testpilot skill' names."
 
 
 # ---------------------------------------------------------------------------
@@ -149,6 +146,16 @@ def _get_skills_root() -> Path:
     )
 
 
+def _packaged_skill() -> Path | None:
+    """The SKILL.md in the installed distribution. An editable installation has it there too."""
+    try:
+        core = importlib.metadata.distribution("testpilot-core")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+    path = Path(str(core.locate_file(f"testpilot/_skills/{_SKILL_NAME}/SKILL.md")))
+    return path if path.is_file() else None
+
+
 def _get_managed_src() -> Path:
     """Return the managed checkout source path, respecting TESTPILOT_HOME env var."""
     testpilot_home = os.environ.get(
@@ -211,17 +218,6 @@ def _check_console_script(managed_venv: Path, managed_src: Path) -> tuple[bool, 
     if managed_src.exists():
         return False, f"FAIL console_script not found: {script}"
     return True, f"WARN console_script not found: {script}"
-
-
-def _check_serialwrap_available() -> tuple[bool, str]:
-    """Report whether serialwrap is available, preferring the managed venv."""
-    venv_sw = _get_managed_venv() / "bin" / "serialwrap"
-    if venv_sw.exists():
-        return True, f"OK serialwrap: {venv_sw}"
-    path = shutil.which("serialwrap")
-    if path:
-        return True, f"OK serialwrap: {path}"
-    return True, "WARN serialwrap not found in PATH"
 
 
 def _check_skill_path(skills_root: Path, skill_name: str) -> tuple[bool, str]:
@@ -661,11 +657,6 @@ def _verify_install_wheel_mode(probe: dict) -> list[tuple[bool, str]]:
             else:
                 rows.append((False, f"FAIL plugin: {name} failed to load ({error})"))
 
-    # serialwrap — absence is a WARN, not a failure
-    if probe.get("serialwrap"):
-        rows.append((True, "OK serialwrap on PATH"))
-    else:
-        rows.append((True, "WARN serialwrap not found on PATH"))
 
     # wrapper_ok — mismatch is a WARN
     if not probe.get("wrapper_ok", True):
@@ -779,12 +770,6 @@ def _probe_wheel_install() -> dict:
 
     probe["plugins"] = plugin_rows
 
-    # --- serialwrap ---
-    serialwrap_bin = os.environ.get("SERIALWRAP_BIN")
-    if serialwrap_bin:
-        probe["serialwrap"] = bool(Path(serialwrap_bin).exists())
-    else:
-        probe["serialwrap"] = bool(shutil.which("serialwrap"))
 
     # --- wrapper_ok: does the testpilot wrapper resolve to a managed venv? ---
     try:
@@ -799,11 +784,7 @@ def _probe_wheel_install() -> dict:
         probe["wrapper_ok"] = True
 
     # --- packaged skill ---
-    try:
-        skill_ref = importlib.resources.files("testpilot") / "_skills" / _SKILL_NAME
-        probe["skill_packaged"] = skill_ref.is_file() or skill_ref.is_dir()
-    except Exception:
-        probe["skill_packaged"] = False
+    probe["skill_packaged"] = _packaged_skill() is not None
 
     # --- stray import: use a NON-managed interpreter to locate testpilot ---
     # Using sys.executable (the managed venv python) would always find the
@@ -867,7 +848,6 @@ def _handle_verify_install() -> None:
         _check_managed_checkout(managed_src),
         _check_wrapper(wrapper_path, managed_venv, managed_src),
         _check_console_script(managed_venv, managed_src),
-        _check_serialwrap_available(),
         _check_skill_path(skills_root, _SKILL_NAME),
         _check_git_source(managed_src),
         _check_version_mirrors(managed_src),
@@ -1014,42 +994,6 @@ def _run_installer(env: dict, *, runner=None) -> int:
     return runner(env)
 
 
-def _last_good_path() -> Path:
-    """Return the rollback snapshot path under the managed home dir.
-
-    Derived from the same TESTPILOT_HOME base as ``_get_managed_venv()`` so the
-    snapshot always sits next to the venv it describes.
-    """
-    return _get_managed_venv().parent / ".last-good.txt"
-
-
-def _wheel_cache_path() -> Path:
-    """Return the offline wheel-cache dir under the managed home.
-
-    ``scripts/install.sh`` preserves the wheels it installs here so that the
-    ``testpilot --update`` rollback can reinstall the last-good set with
-    ``--no-index`` / ``--find-links`` — it must NEVER reach a public index
-    (dependency-confusion hazard for private plugin distributions).
-    """
-    return _get_managed_venv().parent / ".wheel-cache"
-
-
-def _snapshot_environment(managed_venv: Path, last_good: Path) -> None:
-    """Freeze the managed venv to ``last_good`` for rollback. Best-effort."""
-    try:
-        venv_python = managed_venv / "bin" / "python"
-        freeze_result = subprocess.run(
-            [str(venv_python), "-m", "pip", "freeze"],
-            capture_output=True,
-            text=True,
-        )
-        if freeze_result.returncode == 0:
-            last_good.parent.mkdir(parents=True, exist_ok=True)
-            last_good.write_text(freeze_result.stdout)
-    except Exception as e:
-        print(f"Warning: could not snapshot environment: {e}", file=sys.stderr)
-
-
 def _managed_venv_python(managed_venv: Path) -> Path | None:
     """Locate the interpreter belonging to the managed virtual environment."""
     candidates = (
@@ -1096,55 +1040,12 @@ def _verify_after_update(*, runner=None) -> bool:
     return getattr(result, "returncode", 1) == 0
 
 
-def _rollback_from_snapshot(last_good: Path, runner) -> None:
-    """Restore the previous pinned set from the snapshot, OFFLINE-ONLY.
-
-    Used both when the installer aborts mid-update (e.g. no API-compatible
-    release, after it may have swapped core) and when the post-update verify
-    gate fails. CRITICAL: rollback must never resolve private packages from a
-    public index — force ``--no-index`` against the local wheel cache. Prints a
-    clear manual-recovery path if the offline rollback itself fails.
-    """
-    manual_recovery = (
-        "Automatic rollback failed; reinstall from a known-good bundle via "
-        "`install.sh --offline <bundle>`."
-    )
-    if last_good.exists():
-        wheel_cache = _wheel_cache_path()
-        rc = runner(
-            [
-                "install",
-                "--no-index",
-                "--find-links",
-                str(wheel_cache),
-                "-r",
-                str(last_good),
-            ]
-        )
-        if rc != 0:
-            # Never silently fall back to a public index — surface a clear
-            # manual-recovery path.
-            print(manual_recovery, file=sys.stderr)
-    else:
-        print(
-            f"No rollback snapshot found at {last_good}. {manual_recovery}",
-            file=sys.stderr,
-        )
-
-
 def _handle_update(ref, *, runner=None, installer=None, verifier=None) -> int:
-    """Handle --update pre-dispatch: update testpilot in-place using the wheel model.
+    """Handle --update pre-dispatch: run the packaged installer again.
 
-    Wheel-model flow (no git checkout):
-    1. Require the managed venv to exist.
-    2. Resolve the authoritative manifest. If it cannot be resolved → exit
-       nonzero WITHOUT touching the installation (never uninstall-all).
-    3. Snapshot the current environment to .last-good.txt for rollback.
-    4. Re-(install) the pinned set by delegating to the packaged install.sh
-       (passing TESTPILOT_REF and TESTPILOT_MANIFEST), NOT `pip install <name>`.
-    5. Reconcile: uninstall plugins dropped from a non-empty manifest.
-    6. Gate on wheel-mode verify-install; on failure restore from .last-good.txt
-       and exit nonzero.
+    The installer fetches the current manifest (at ``ref`` when given), builds a new
+    environment beside the old one and puts the old one back when anything fails, so a
+    failed update leaves the previous installation in place.
     """
     if runner is None:
         runner = _default_pip_runner
@@ -1162,8 +1063,7 @@ def _handle_update(ref, *, runner=None, installer=None, verifier=None) -> int:
         )
         sys.exit(1)
 
-    # Resolve the manifest FIRST. An unresolvable manifest must never lead to
-    # uninstalling every installed plugin — bail out untouched.
+    # An unreadable manifest must never lead to uninstalling every plugin.
     manifest = _resolve_manifest(ref)
     if manifest is None:
         print(
@@ -1173,49 +1073,20 @@ def _handle_update(ref, *, runner=None, installer=None, verifier=None) -> int:
         )
         sys.exit(1)
 
-    manifest_path = _packaged_manifest_path()
-    manifest_plugins = {p.name for p in manifest.plugins}
-
-    # Snapshot current environment for rollback.
-    last_good = _last_good_path()
-    _snapshot_environment(managed_venv, last_good)
-
-    # Probe installed plugins and compute reconcile plan.
-    installed_plugins = _probe_installed_plugins()
-    plan = _reconcile_plan(installed=installed_plugins, manifest=manifest_plugins)
-
-    # Re-(install) the pinned set via the authoritative installer — NOT pip
-    # bare-name (which would hit public PyPI for private plugins).
-    installer_env = {
-        "TESTPILOT_REF": ref or "",
-        "TESTPILOT_MANIFEST": str(manifest_path) if manifest_path else "",
-    }
-    rc = _run_installer(installer_env, runner=installer)
-    if rc != 0:
-        # The installer may have swapped core before aborting (e.g. a plugin has
-        # no API-compatible release); restore the prior working set so a failed
-        # update never leaves a half-updated / bricked venv.
-        print(
-            "Update failed: installer returned nonzero; rolling back from snapshot.",
-            file=sys.stderr,
-        )
-        _rollback_from_snapshot(last_good, runner)
+    # The packaged manifest is as old as this installation, so it is not passed on.
+    if _run_installer({"TESTPILOT_REF": ref or ""}, runner=installer) != 0:
+        print("Update failed; the previous installation was kept.", file=sys.stderr)
         sys.exit(1)
 
-    # Uninstall dropped plugins (only when the manifest is non-empty).
+    manifest_plugins = {p.name for p in manifest.plugins}
     if manifest_plugins:
+        plan = _reconcile_plan(installed=_probe_installed_plugins(), manifest=manifest_plugins)
         for plugin_name in plan.to_uninstall:
-            rc = runner(["uninstall", "-y", plugin_name])
-            if rc != 0:
+            if runner(["uninstall", "-y", plugin_name]) != 0:
                 print(f"Warning: failed to uninstall {plugin_name}", file=sys.stderr)
 
-    # Post-update gate: verify the install; roll back on failure.
     if not verifier():
-        print(
-            "Post-update verify-install failed; rolling back from snapshot.",
-            file=sys.stderr,
-        )
-        _rollback_from_snapshot(last_good, runner)
+        print("The updated installation did not pass verify-install.", file=sys.stderr)
         sys.exit(1)
 
     print("Update complete.")
@@ -1376,6 +1247,27 @@ def _setup_logging(verbose: bool) -> None:
     )
 
 
+def _duration(_ctx: click.Context, _param: click.Parameter, value: str | None) -> float | None:
+    from testpilot.core.repeat import parse_duration
+
+    try:
+        return None if value is None else parse_duration(value)
+    except ValueError as exc:
+        raise click.BadParameter(str(exc)) from exc
+
+
+def _run_options(command):
+    """The options ``run`` and path mode share."""
+    for option in (
+        click.option("--stop-on-fail", is_flag=True, help="Stop after the first round with a FailTest."),
+        click.option("--duration", callback=_duration, help="Start new rounds until this much time has passed, e.g. 90s, 45m, 12h."),
+        click.option("--repeat", type=click.IntRange(min=1), help="Run this many rounds."),
+        click.option("--case", "case_ids", multiple=True, help="Specific case IDs to run."),
+    ):
+        command = option(command)
+    return command
+
+
 class HelpfulRunCommand(click.Command):
     def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
         try:
@@ -1428,12 +1320,13 @@ def _plugin_path_command(ctx: click.Context, path: str) -> tuple[str, click.Comm
     later resolution of the same name return a stale instance from a previous
     invocation, which in-process hosts (and the test suite) hit immediately.
     """
+    from testpilot.core.plugin_base import IncompatiblePluginError
     from testpilot.core.plugin_loader import PluginLoader
     from testpilot.core.plugin_project import PluginProjectError, load_plugin_project
 
     try:
         name, plugin = load_plugin_project(path)
-    except PluginProjectError as exc:
+    except (PluginProjectError, IncompatiblePluginError) as exc:
         raise click.UsageError(str(exc)) from exc
 
     PluginLoader.register_override(name, plugin)
@@ -1454,19 +1347,11 @@ def _plugin_path_command(ctx: click.Context, path: str) -> tuple[str, click.Comm
     # The plugin exposes no command of its own; fall back to the generic run
     # path so path mode still executes its cases.
     @click.command(name)
-    @click.option("--case", "case_ids", multiple=True, help="Specific case IDs to run.")
-    @click.option(
-        "--dut-fw-ver",
-        default="DUT-FW-VER",
-        show_default=True,
-        help="DUT firmware version used in report filename.",
-    )
+    @_run_options
     @click.pass_context
-    def _fallback_run(
-        ctx: click.Context, case_ids: tuple[str, ...], dut_fw_ver: str
-    ) -> None:
+    def _fallback_run(ctx: click.Context, **options: object) -> None:
         """Run this plugin's cases (plugin declares no CLI of its own)."""
-        run_plugin_cases(ctx, name, case_ids, dut_fw_ver)
+        run_plugin_cases(ctx, name, **options)
 
     return name, _fallback_run
 
@@ -1547,6 +1432,8 @@ def main(
     Both forms dispatch to the same plugin-owned command, so plugin options
     apply identically. PLUGIN_PATH may be absolute or relative; a registered
     plugin name always takes precedence over a same-named directory.
+
+    To write a plugin, read the file that 'testpilot skill' names.
     """
     # Pre-dispatch: --update and --verify-install run before normal routing.
     if update_ref is not None:
@@ -1576,15 +1463,7 @@ def main(
         ctx.exit(0)
         return
 
-    runtime = resolve_azure_agent_runtime()
-    ctx.obj["agent_state"] = runtime.public_summary()
     ctx.obj["provider_config"] = None
-    if runtime.status.state is AzureAgentState.MISCONFIGURED:
-        click.echo(
-            "Azure agent support is misconfigured "
-            f"({runtime.status.reason_code}); continuing without agent features."
-        )
-        ctx.obj["provider_notice"] = "azure_env"
 
 
 @main.command("list-plugins")
@@ -1594,7 +1473,7 @@ def list_plugins(ctx: click.Context) -> None:
     orch = get_orchestrator(ctx)
     names = orch.discover_plugins()
     if not names:
-        console.print("[yellow]No plugins found.[/yellow]")
+        console.print(f"[yellow]No plugins found.[/yellow] {_SKILL_HINT}")
         return
     table = Table(title="Available Plugins")
     table.add_column("Name", style="cyan")
@@ -1633,22 +1512,46 @@ def list_cases(ctx: click.Context, plugin_name: str) -> None:
 
 @main.command("run", cls=HelpfulRunCommand)
 @click.argument("plugin_name")
-@click.option("--case", "case_ids", multiple=True, help="Specific case IDs to run.")
-@click.option(
-    "--dut-fw-ver",
-    default="DUT-FW-VER",
-    show_default=True,
-    help="DUT firmware version used in report filename.",
-)
+@_run_options
 @click.pass_context
-def run_tests(
-    ctx: click.Context,
-    plugin_name: str,
-    case_ids: tuple[str, ...],
-    dut_fw_ver: str,
-) -> None:
+def run_tests(ctx: click.Context, plugin_name: str, **options: object) -> None:
     """Run tests for a plugin."""
-    run_plugin_cases(ctx, plugin_name, case_ids, dut_fw_ver)
+    run_plugin_cases(ctx, plugin_name, **options)
+
+
+@main.command("skill")
+def skill() -> None:
+    """Print the path of the guide for writing a plugin."""
+    path = _packaged_skill()
+    if path is None:
+        raise click.ClickException("the skill is not part of this installation")
+    click.echo(path)
+
+
+@main.command("agent-check")
+@click.argument("cli")
+@click.pass_context
+def agent_check(ctx: click.Context, cli: str) -> None:
+    """Try an agent CLI once in the sandbox, with your own login.
+
+    Passing means that this version, model and effort may repair a broken
+    environment. No setting is changed; the lines to add are printed.
+    """
+    from testpilot.takeover import agents
+
+    audit_file = Path.cwd() / f"agent-check-{cli}.json"
+    try:
+        result, passed = agents.check(cli, audit_file)
+    except agents.AgentSettingsError as exc:
+        raise click.UsageError(str(exc)) from exc
+    click.echo(f"audit: {audit_file}")
+    if not passed:
+        why = result.audit["detail"] or ("the tool was not called with the right code" if result.completed else "")
+        click.echo(f"failed: {result.end_reason}" + (f": {why}" if why else ""))
+        ctx.exit(1)
+    exact = " ".join(result.audit[key] for key in ("version", "model", "effort"))
+    click.echo(f"ok: {cli} {exact}\nto enable it, put this in {agents.settings_path()}:\n")
+    click.echo(f"use: {cli}\n{cli}:\n  qualified: [\"{exact}\"]")
 
 
 def _default_plugins_dir() -> Path:

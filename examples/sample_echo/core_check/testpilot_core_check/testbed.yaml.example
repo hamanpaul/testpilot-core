@@ -1,4 +1,0 @@
-testbed:
-  name: core-probe
-  devices: {}
-  variables: {}

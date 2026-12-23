@@ -1,0 +1,33 @@
+id: repeat-env-fails
+name: repeat-env-fails
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    setup_env: false
+  args:
+  - --repeat
+  - '3'
+  files: {}
+expect:
+  exit: 1
+  status:
+  - ok
+  - ok
+  - ok
+  rows:
+  - - a
+    - 1
+    - Fail
+    - FailEnv
+  - - a
+    - 2
+    - Fail
+    - FailEnv
+  - - a
+    - 3
+    - Fail
+    - FailEnv

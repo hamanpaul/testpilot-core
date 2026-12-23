@@ -47,8 +47,26 @@ def _check_api_compat(name: str, declared: object, api: object) -> None:
     if plugin_major != api_major or api_minor < plugin_minor:
         raise IncompatiblePluginError(
             f"plugin {name!r} requested SDK API version {declared}, "
-            f"but testpilot provides SDK API version {api}"
+            f"but testpilot provides SDK API version {api}; "
+            + (_UPGRADE if (plugin_major, plugin_minor) > (api_major, api_minor) else _MIGRATE)
         )
+
+
+_UPGRADE = "upgrade testpilot-core"
+_MIGRATE = (
+    "keep testpilot-core<1.0 for this plugin, or migrate it to SDK API 2.0 "
+    "(run 'testpilot skill' to find migration-2.0.md)"
+)
+
+
+def incompatible_import(name: str, exc: ImportError, api: str) -> IncompatiblePluginError | None:
+    """The clear error for a plugin that imports a name this SDK no longer has."""
+    module = exc.name or ""
+    if module != "testpilot" and not module.startswith("testpilot."):
+        return None
+    return IncompatiblePluginError(
+        f"plugin {name!r} cannot be imported with testpilot SDK API version {api}: {exc}; {_MIGRATE}"
+    )
 
 
 def _entry_point_distribution_name(entry_point: Any) -> str:
@@ -149,6 +167,12 @@ class PluginLoader:
         """回傳已註冊的 plugin 名稱列表。"""
         return sorted(self._discover_entry_points())
 
+    def distribution_of(self, name: str) -> Any:
+        """The installed distribution a plugin was loaded from; None in path mode."""
+        if name in PluginLoader._overrides:
+            return None
+        return getattr(self._discover_entry_points().get(name), "dist", None)
+
     def load(self, name: str) -> PluginBase:
         """載入指定 plugin 並回傳其實例。"""
         override = PluginLoader._overrides.get(name)
@@ -162,11 +186,17 @@ class PluginLoader:
         if entry_point is None:
             raise FileNotFoundError(f"plugin not found: {name}")
 
-        plugin_cls: Any = entry_point.load()
+        from testpilot.api import API_VERSION
+
+        try:
+            plugin_cls: Any = entry_point.load()
+        except ImportError as exc:
+            error = incompatible_import(name, exc, API_VERSION)
+            if error is None:
+                raise
+            raise error from exc
         if not isinstance(plugin_cls, type) or not issubclass(plugin_cls, PluginBase):
             raise TypeError(f"Plugin class must inherit PluginBase: {plugin_cls}")
-
-        from testpilot.api import API_VERSION
 
         _check_api_compat(name, getattr(plugin_cls, "api_version", None), API_VERSION)
         instance = plugin_cls()

@@ -48,7 +48,7 @@ class _AcceptedReceiptPlugin(PluginBase):
     ) -> dict[str, Any]:
         self.step_calls += 1
         if self.phase == "step":
-            return {"success": False, "output": "accepted receipt", **self.receipt}
+            return {"success": False, "output": "accepted receipt", "transport_result": self.receipt}
         if self.phase == "exception":
             error = RuntimeError("safe synthetic failure")
             error.result = {
@@ -59,7 +59,7 @@ class _AcceptedReceiptPlugin(PluginBase):
             error.transport_result = dict(self.receipt)
             raise error
         if self.phase == "accepted-success":
-            return {"success": True, "output": "accepted receipt", **self.receipt}
+            return {"success": True, "output": "accepted receipt", "transport_result": self.receipt}
         if self.phase == "completed-failure":
             return {
                 "success": False,

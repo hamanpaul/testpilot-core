@@ -1,21 +1,18 @@
 id: sdk-newer
 name: sdk-newer
-topology:
-  devices:
-    none:
-      role: none
-      transport: none
 steps:
 - id: probe
   action: run
-  target: core
 pass_criteria:
 - see expect
 probe:
   do:
-    api_version: '9.0'
+    api_version: '2.1'
+  args: []
+  files: {}
 expect:
-  exit: nonzero
+  exit: 2
   hooks: []
   output:
-  - SDK API
+  - requested SDK API version 2.1
+  - upgrade testpilot-core

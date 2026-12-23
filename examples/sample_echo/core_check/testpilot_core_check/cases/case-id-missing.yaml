@@ -1,0 +1,20 @@
+id: case-id-missing
+name: case-id-missing
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    cases:
+    - a
+    - ''
+  args: []
+  files: {}
+expect:
+  exit: 3
+  hooks: []
+  rows: []
+  output:
+  - a selected case has no id

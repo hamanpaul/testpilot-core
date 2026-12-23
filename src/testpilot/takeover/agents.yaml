@@ -1,0 +1,37 @@
+# One entry per supported CLI. A new model is a change here, not in code.
+#
+# reports:    how the CLI's own output names that model (prefix); empty when it does not say
+# expires:    where the credential file keeps its expiry; empty when it has none
+# qualified:  "<version> <model> <effort>" that passed `testpilot agent-check`; anything else is refused
+claude:
+  model: fable
+  effort: max
+  reports: claude-fable
+  hosts: [api.anthropic.com]
+  credential: .claude/.credentials.json
+  expires: claudeAiOauth.expiresAt
+  qualified: []
+codex:
+  model: gpt-6.3-astra
+  effort: max
+  reports: ""
+  hosts: [chatgpt.com]
+  credential: .codex/auth.json
+  expires: tokens.access_token
+  qualified: []
+copilot:
+  model: claude-opus-4.8
+  effort: max
+  reports: claude-opus-4.8
+  hosts: [api.github.com, api.individual.githubcopilot.com]
+  credential: .copilot/config.json
+  expires: ""
+  qualified: []
+pi:
+  model: anthropic/claude-fable-5-2
+  effort: max
+  reports: claude-fable-5-2
+  hosts: [api.anthropic.com]
+  credential: .pi/agent/auth.json
+  expires: anthropic.expires
+  qualified: []

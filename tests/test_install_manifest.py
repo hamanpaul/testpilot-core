@@ -1,6 +1,6 @@
 import pathlib
 from testpilot.install.manifest import load_manifest, InstallManifest
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+ROOT = pathlib.Path(__file__).resolve().parent / "fixtures"
 def test_load_manifest_parses_components():
     m = load_manifest(ROOT / "install-manifest.yaml")
     assert isinstance(m, InstallManifest)
@@ -11,7 +11,6 @@ def test_load_manifest_parses_components():
     wifi = next(p for p in m.plugins if p.name == "wifi_llapi")
     assert wifi.api_version
     assert wifi.private is True
-    assert m.serialwrap.repo == "hamanpaul/serialwrap"
 def test_selected_plugins_subset():
     m = load_manifest(ROOT / "install-manifest.yaml")
     assert [p.name for p in m.selected(["wifi_llapi"])] == ["wifi_llapi"]
@@ -55,44 +54,3 @@ serialwrap:
     m = load_manifest(p)
     assert m.core.version is None
     assert next(x for x in m.plugins if x.name == "wifi_llapi").version is None
-    assert m.serialwrap.version == "0.2.1"
-
-
-def test_serialwrap_requires_version(tmp_path):
-    """serialwrap stays pinned: a missing serialwrap version is an error."""
-    import pytest
-    p = _write(
-        tmp_path,
-        """
-core:
-  distribution: testpilot-core
-  repo: hamanpaul/testpilot-core
-plugins: []
-serialwrap:
-  repo: hamanpaul/serialwrap
-  private: false
-""",
-    )
-    with pytest.raises((KeyError, ValueError)):
-        load_manifest(p)
-
-
-def test_serialwrap_pin_is_the_deliberately_shipped_version():
-    """The online install's serialwrap pin must be bumped deliberately.
-
-    Two independent pins decide which serialwrap an operator ends up with:
-    this one (ONLINE install) and wifi_llapi's ``scripts/make-bundle.sh``
-    ``SERIALWRAP_REF`` (OFFLINE bundle). Nothing checked either, and both
-    silently rotted a full minor version behind the daemon deployed in the
-    field — which is exactly the drift wifi_llapi #234 teaches
-    ``--verify-install`` to warn about.
-
-    Locking the value here means a bump is a conscious edit, and the failure
-    message points at the other pin so they move together.
-    """
-    m = load_manifest(ROOT / "install-manifest.yaml")
-    assert m.serialwrap.version == "0.3.2", (
-        f"manifest pins serialwrap {m.serialwrap.version}; when bumping, update "
-        "wifi_llapi's scripts/make-bundle.sh SERIALWRAP_REF in the same breath "
-        "so the online install and the offline bundle do not diverge."
-    )

@@ -1,38 +1,46 @@
 """Compare what a probe run left behind with what the case file expects.
 
-Pure functions: the plugin uses them inside a run, and `python -m
-testpilot_core_check.judge <evidence dir>` uses them again afterwards without core.
+The plugin uses :func:`problems` inside a run. ``python -m testpilot_core_check.judge <dir>``
+repeats it on the kept evidence without testpilot, so a core that turns every
+result into Pass is still caught.
 """
-import json, pathlib, sys
+
+import json
+from pathlib import Path
+import sys
+
+import yaml
+
+CASES = Path(__file__).with_name("cases")
 
 
 def problems(expect, facts):
+    """Return one line per difference; an empty list means the case holds."""
     bad = []
     for key, want in expect.items():
-        got = facts.get(key)
+        got = facts[key]
         if key in ("output", "report"):
-            bad += [f"{key} lacks {text!r}" for text in want if text not in facts[key]]
-        elif key == "exit" and want == "nonzero":
-            if got == 0: bad.append("exit 0, want non-zero")
+            bad += [f"{key} lacks {text!r}" for text in want if text not in got]
         elif got != want:
             bad.append(f"{key}: got {got!r}, want {want!r}")
-    if facts["serialwrap_calls"]: bad.append(f"core called serialwrap: {facts['serialwrap_calls']}")
+    if facts["serialwrap_calls"]:
+        bad.append(f"core called serialwrap: {facts['serialwrap_calls']}")
     return bad
 
 
 def main(argv):
-    cases = pathlib.Path(__file__).with_name("cases")
-    missing = {p.stem for p in cases.glob("*.yaml") if not p.stem.startswith(("_", "control"))} - {p.stem for p in pathlib.Path(argv[0]).glob("*.json")}
-    for name in sorted(missing):
-        print("WRONG", name, "no evidence")
-    failed = len(missing)
-    for path in sorted(pathlib.Path(argv[0]).glob("*.json")):
-        saved = json.loads(path.read_text())
-        bad = problems(saved["expect"], saved["facts"])
-        wrong = bool(bad) is not saved.get("control", False)
-        failed += wrong
-        print("WRONG" if wrong else "ok   ", path.stem, *bad)
-    return 1 if failed else 0
+    """Judge every case file. A case without evidence is wrong; a control case must have problems."""
+    wrong = 0
+    for case in sorted(CASES.glob("*.yaml")):
+        evidence = Path(argv[0], f"{case.stem}.json")
+        if evidence.is_file():
+            bad = problems(yaml.safe_load(case.read_text(encoding="utf-8"))["expect"], json.loads(evidence.read_text()))
+            ok = bool(bad) is case.stem.startswith("control")
+        else:
+            ok, bad = False, ["no evidence"]
+        wrong += not ok
+        print("ok   " if ok else "WRONG", case.stem, *bad)
+    return 1 if wrong else 0
 
 
 if __name__ == "__main__":
