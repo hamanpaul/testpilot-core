@@ -39,8 +39,8 @@ jobs:
             --symlink usr/lib /lib --symlink usr/lib64 /lib64 --proc /proc --dev /dev \
             /usr/bin/python3 -I -c 'print("sandbox ok")'
 
-      - name: Run test suite (core)
-        run: .venv/bin/python -m pytest -q tests
+      - name: Run test suite with coverage (core and sample)
+        run: .venv/bin/python -m pytest -q tests examples/sample_echo/tests --cov
 
       - name: Sample plugin real-install discovery smoke
         run: |
@@ -48,7 +48,6 @@ jobs:
           .venv/bin/testpilot list-plugins | grep -q sample_echo
           .venv/bin/testpilot list-cases sample_echo | grep -q echo-hello
           .venv/bin/testpilot run sample_echo --case echo-hello | grep -q PASS
-          .venv/bin/python -m pytest -q examples/sample_echo/tests
 
       - name: Validate release governance policy
         run: .venv/bin/python -m pytest -q tests/test_release_governance.py

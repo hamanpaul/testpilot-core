@@ -209,7 +209,7 @@ _collect_online() {
     fi
 
     # Any other top-level key ends a section, so the values of an unknown section
-    # can never be taken for those of the last plugin.
+    # can never be taken for those of the last plugin. build-bundle.sh has the same text.
     local parsed line core_version="" core_api="" installed plugin name repo version wanted
     local -a plugins=()
     parsed="$(python3 - "$manifest" <<'PY'
@@ -231,15 +231,17 @@ for line in open(sys.argv[1], encoding="utf-8"):
             plugins[-1][item.group(2)] = item.group(3)
     if section == "plugins" and not understood:
         sys.exit("not understood: " + line.strip())
-print("CORE=" + core.get("version", ""))
+print("CORE_REPO=" + core.get("repo", ""))
+print("CORE_VERSION=" + core.get("version", ""))
 for plugin in plugins:
     print("PLUGIN=" + "|".join(plugin.get(key, "") for key in ("name", "repo", "version")))
 PY
 )" || fail "Cannot read the install manifest: ${manifest}"
     while IFS= read -r line; do
         case "$line" in
-            CORE=*)   core_version="${line#CORE=}" ;;
-            PLUGIN=*) plugins+=("${line#PLUGIN=}") ;;
+            CORE_REPO=?*)   CORE_REPO="${line#CORE_REPO=}" ;;    # a manifest of your own may name a fork
+            CORE_VERSION=*) core_version="${line#CORE_VERSION=}" ;;
+            PLUGIN=*)       plugins+=("${line#PLUGIN=}") ;;
         esac
     done <<< "$parsed"
 
@@ -274,7 +276,6 @@ PY
         _collect "$repo" "$version" "plugin-${name}"
     done
 }
-
 
 # ── 2. Replace the environment ───────────────────────────────────────────────
 _put_back() {
@@ -335,8 +336,7 @@ rm -rf "${VENV}".old.* "${TESTPILOT_HOME}/.wheel-cache" "${TESTPILOT_HOME}/.last
     || warn "Some old files in ${TESTPILOT_HOME} could not be deleted."
 ok "Installed: ${VENV}"
 
-# ── 3. Wrapper, skill, leftovers of older installation methods ───────────────
-
+# ── 3. Skill, leftovers of older installation methods ────────────────────────
 "${VENV}/bin/python" -c '
 import importlib.resources, pathlib, shutil, sys
 target = pathlib.Path(sys.argv[1])

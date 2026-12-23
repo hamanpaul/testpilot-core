@@ -25,9 +25,7 @@ class Plugin:
 class InstallManifest:
     core: Core
     plugins: list[Plugin] = field(default_factory=list)
-    def selected(self, specs: list[str] | None) -> list[Plugin]:
-        if not specs:
-            return list(self.plugins)
+    def selected(self, specs: list[str]) -> list[Plugin]:
         out: list[Plugin] = []
         for spec in specs:
             name, _, ver = spec.partition("@")
