@@ -95,3 +95,31 @@ jobs:
         env:
           CI: "true"
         run: bash tests/test_offline_install_integration.sh
+
+  core-check:
+    # Drives a real core as a second process and judges it from outside.
+    # Pinned to the released wheel; the pin is raised together with the SDK.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install the pinned core release
+        run: |
+          python -m venv /tmp/core
+          /tmp/core/bin/pip install -q https://github.com/hamanpaul/testpilot-core/releases/download/v0.3.9/testpilot_core-0.3.9-py3-none-any.whl
+
+      - name: Run core_check, its control case, and the judge
+        run: |
+          export CORE_CHECK_EVIDENCE=$(mktemp -d)
+          check=$PWD/examples/sample_echo/core_check
+          /tmp/core/bin/python -m testpilot.cli --root "$(mktemp -d)" "$check" | tee run.txt
+          grep -q "'overall': 'PASS'" run.txt
+          env -u CORE_CHECK_EVIDENCE /tmp/core/bin/python -m testpilot.cli --root "$(mktemp -d)" "$check" --case control-must-fail | tee control.txt
+          grep -q "'overall': 'FAIL'" control.txt
+          cd "$check" && python -m testpilot_core_check.judge "$CORE_CHECK_EVIDENCE"

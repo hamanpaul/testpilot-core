@@ -1,0 +1,20 @@
+id: control-must-fail
+name: a wrong expectation must be noticed
+topology:
+  devices:
+    none:
+      role: none
+      transport: none
+steps:
+- id: probe
+  action: run
+  target: core
+pass_criteria:
+- see expect
+control: true
+probe:
+  do:
+    evaluate: false
+expect:
+  output:
+  - '[''a'', True]'

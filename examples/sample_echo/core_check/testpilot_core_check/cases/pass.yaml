@@ -1,0 +1,25 @@
+id: pass
+name: pass
+topology:
+  devices:
+    none:
+      role: none
+      transport: none
+steps:
+- id: probe
+  action: run
+  target: core
+pass_criteria:
+- see expect
+probe:
+  do: {}
+expect:
+  exit: 0
+  hooks:
+  - a.setup_env.1
+  - a.verify_env.1
+  - a.execute_step.1
+  - a.evaluate.1
+  - a.teardown.1
+  output:
+  - '[''a'', True]'

@@ -1,0 +1,25 @@
+id: step-raises
+name: step-raises
+topology:
+  devices:
+    none:
+      role: none
+      transport: none
+steps:
+- id: probe
+  action: run
+  target: core
+pass_criteria:
+- see expect
+probe:
+  do:
+    execute_step:
+      raise: boom
+expect:
+  output:
+  - '[''a'', False]'
+  hooks:
+  - a.setup_env.1
+  - a.verify_env.1
+  - a.execute_step.1
+  - a.teardown.1

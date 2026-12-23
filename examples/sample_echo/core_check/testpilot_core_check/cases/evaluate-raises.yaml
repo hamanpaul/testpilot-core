@@ -1,0 +1,20 @@
+id: evaluate-raises
+name: evaluate-raises
+topology:
+  devices:
+    none:
+      role: none
+      transport: none
+steps:
+- id: probe
+  action: run
+  target: core
+pass_criteria:
+- see expect
+probe:
+  do:
+    evaluate:
+      raise: boom
+expect:
+  output:
+  - '[''a'', False]'

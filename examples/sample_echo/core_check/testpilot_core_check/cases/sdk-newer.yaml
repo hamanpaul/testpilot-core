@@ -1,0 +1,21 @@
+id: sdk-newer
+name: sdk-newer
+topology:
+  devices:
+    none:
+      role: none
+      transport: none
+steps:
+- id: probe
+  action: run
+  target: core
+pass_criteria:
+- see expect
+probe:
+  do:
+    api_version: '9.0'
+expect:
+  exit: nonzero
+  hooks: []
+  output:
+  - SDK API

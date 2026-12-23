@@ -1,0 +1,23 @@
+id: two-cases
+name: two-cases
+topology:
+  devices:
+    none:
+      role: none
+      transport: none
+steps:
+- id: probe
+  action: run
+  target: core
+pass_criteria:
+- see expect
+probe:
+  do:
+    cases:
+    - a
+    - b
+    a.evaluate: false
+expect:
+  output:
+  - '[''a'', False]'
+  - '[''b'', True]'

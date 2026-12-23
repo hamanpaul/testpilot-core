@@ -1,0 +1,19 @@
+id: evaluate-false
+name: evaluate-false
+topology:
+  devices:
+    none:
+      role: none
+      transport: none
+steps:
+- id: probe
+  action: run
+  target: core
+pass_criteria:
+- see expect
+probe:
+  do:
+    evaluate: false
+expect:
+  output:
+  - '[''a'', False]'
