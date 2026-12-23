@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -107,6 +108,23 @@ def test_the_repair_that_ended_the_run_and_its_receipt_are_in_the_trace(tmp_path
     assert trace["attempts"][0]["transport_result"]["cmd_id"] == "c-7"
 
 
+def _allowlist(_self: Any, _hook: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Keeps the field docs/private-hook-projection.md demands and what a repair hook needs to start."""
+    wanted = ("__testpilot_hook_result__", "case", "phase")
+    return {**payload, "data": {key: value for key, value in payload["data"].items() if key in wanted}}
+
+
+@pytest.mark.parametrize(("hooks", "reason"), [
+    ({"decide": _raise(OutcomeUnknown("probe was sent"))}, "command_outcome_unknown"),
+    ({"repair": _raise(OutcomeUnknown("reboot was sent"))}, "command_outcome_unknown"),
+    ({"repair": {"abort_run": True, "abort_reason": "bench_gone"}}, "plugin_failure_abort"),
+])
+def test_a_projector_cannot_hide_that_a_repair_stops_the_run(tmp_path, hooks, reason):
+    plugin = _repairing(tmp_path, project_hook_payload=_allowlist, **hooks)
+    assert (run(plugin, tmp_path)["status"], stored(only_run(tmp_path))[0]["reason"]) == ("aborted", reason)
+    assert plugin.calls.count("verify_env:A") == 1 and "setup_env:B" not in plugin.calls
+
+
 # -- a repair is visible, private text is not ---------------------------------
 
 
@@ -117,6 +135,7 @@ def _tamper(c: Any, *_args: Any) -> dict[str, Any]:
 
 @pytest.mark.parametrize(("repair", "applied", "comment"), [
     ({"success": True, "comment": "rebooted", "actions": ["x", {"executor_key": "reboot"}]}, True, "rebooted"),
+    ({"success": True, "comment": "rebooted", "actions": None}, True, "rebooted"),
     ({"success": False, "comment": f"password={SECRET.replace(' ', '_')}"}, False, "password=[REDACTED]"),
     (_raise(RuntimeError(SECRET)), False, "tier-1 remediation execution failed (RuntimeError)"),
     (_tamper, False, "tier-1 executor attempted to mutate test semantics"),
@@ -176,6 +195,17 @@ def test_a_repair_that_ends_the_run_gives_a_short_word_as_reason(tmp_path, caplo
     result = run(_repairing(tmp_path, repair=repair), tmp_path)
     assert (result["status"], result["reason"], result["results"][0]["comment"]) == ("aborted", shown, shown)
     assert SECRET not in _everything(tmp_path, result, caplog.text)
+
+
+@pytest.mark.parametrize("actions", [None, 1, [{"executor_key": "reboot", "console": threading.Lock()}], "changes the case"])
+def test_a_repair_ends_the_run_whatever_else_it_answers(tmp_path, actions):
+    def repair(c: Any, *_args: Any) -> dict[str, Any]:
+        if actions == "changes the case":
+            c["console"] = threading.Lock()
+        return {"success": False, "abort_run": True, "abort_reason": "bench_gone", "actions": actions}
+
+    result = run(_repairing(tmp_path, repair=repair), tmp_path)
+    assert (result["status"], result["reason"]) == ("aborted", "bench_gone")
 
 
 def test_a_reason_given_to_fail_is_replaced_wherever_core_names_the_abort(tmp_path):

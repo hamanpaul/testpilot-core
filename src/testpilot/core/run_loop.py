@@ -233,14 +233,15 @@ def run(
     if status == "aborted":
         abort = dict(context.abort) if context is not None and context.abort else {
             "case_id": "", "reason": reason, "reason_code": reason, "executed_case_count": len(rows),
-            "requested_case_count": len(case_ids or []), "unexecuted_case_ids": list(case_ids or []),
+            "requested_case_count": len(case_ids or []) if context is None else len(context.cases),
+            "unexecuted_case_ids": list(case_ids or []) if context is None else context.unfinished_case_ids,
         }
         write_json(directory / "run-abort.json", abort)
         payload.update(run_abort=abort, run_abort_path=str(directory / "run-abort.json"))
         result.artifacts["run_abort"] = abort
 
     write_json(directory / "run.json", record)  # Ctrl-C while a report is written must not leave "running"
-    payload.update(_write_reports(plugin, result, record, rows, plugin_reporter=error is None and context is not None))
+    payload.update(_write_reports(plugin, result, record, rows, plugin_reporter=error is None and bool(rows)))
     payload.update(
         {key: record[key] for key in ("run_id", "plugin_name", "round", "status", "overall", "reason", "unfinished_case_ids")},
         plugin=plugin_name, cases_count=len(prepared.cases), results=rows, artifact_dir=str(directory),

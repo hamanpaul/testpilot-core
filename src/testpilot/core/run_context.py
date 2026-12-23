@@ -13,6 +13,7 @@ from typing import Any
 
 from testpilot.core.case_utils import sanitize_case_id
 from testpilot.core.execution_engine import RetryResult
+from testpilot.core.provenance import case_digests
 from testpilot.core.results import RESULT_TYPES, PluginContractError, strict_bool
 
 RESULTS_FILE = "results.jsonl"
@@ -118,11 +119,14 @@ class RunContext:
         self.abort: dict[str, Any] | None = None
         self._execute = execute
         self._selected = {str(case.get("id", "?")): case for case in cases}
+        self._digests = case_digests(cases)
 
     def run_case(self, case: dict[str, Any]) -> CaseRunRecord:
         """Execute one selected case under the core contract and record its result."""
         case_id = self._admit(str(case.get("id", "?")))
-        if case != self._selected[case_id]:
+        selected = self._selected[case_id]
+        # run.json holds the digest of the selected case, so a change in place is refused as well.
+        if case != selected or case_digests([selected]) != {case_id: self._digests[case_id]}:
             raise PluginContractError(f"case {case_id!r} is not the selected one; run_case takes it unchanged")
         folder = self.artifact_dir / "artifacts" / sanitize_case_id(case_id)
         folder.mkdir(parents=True, exist_ok=True)

@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass, field, is_dataclass
 from typing import Any, Callable, Mapping, Sequence
 
 from testpilot.core.advisory import AdvisoryCollector, AdvisoryOutput
+from testpilot.core.case_utils import detached
 from testpilot.core.cleanup_result import has_unknown_transport_outcome
 from testpilot.core.hook_policy import HookContext, HookResult
 from testpilot.core.tier2_recovery import (
@@ -283,9 +284,15 @@ def _certain(result: Any) -> Any:
     return result
 
 
+def _executed_actions(result: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The actions a repair reports, safe to keep whatever the plugin put there."""
+    actions = sanitize_tier2_value(result.get("actions"))
+    return [dict(item) for item in actions if isinstance(item, Mapping)] if isinstance(actions, list) else []
+
+
 def _public_case_semantics(case: Mapping[str, Any]) -> dict[str, Any]:
     """Return the plugin-visible case definition without runtime scratch fields."""
-    return deepcopy(
+    return detached(
         {
             str(key): value
             for key, value in case.items()
@@ -823,29 +830,29 @@ class RuntimeRemediationCoordinator:
                 ),
                 "actions": [],
             }
+        result_map = _as_mapping(result)
+        abort = {
+            "abort_run": result_map.get("abort_run") is True,
+            "abort_reason": str(sanitize_tier2_value(result_map.get("abort_reason") or "remediation_readiness_failed")),
+        }
         if _public_case_semantics(plugin_case) != semantics_before:
             return {
                 "success": False,
                 "verify_after": False,
                 "comment": "tier-1 executor attempted to mutate test semantics",
                 "actions": [],
+                **abort,
             }
-        result_map = _as_mapping(result)
         raw_verify_after = result_map.get("verify_after")
         verify_after = (
             raw_verify_after if isinstance(raw_verify_after, bool) else None
         )
         return {
             "success": bool(result_map.get("success", False)),
-            "abort_run": result_map.get("abort_run") is True,
-            "abort_reason": str(sanitize_tier2_value(result_map.get("abort_reason") or "remediation_readiness_failed")),
+            **abort,
             "verify_after": verify_after,
             "comment": str(result_map.get("comment", "") or ""),
-            "actions": [
-                dict(item)
-                for item in result_map.get("actions", [])
-                if isinstance(item, Mapping)
-            ],
+            "actions": _executed_actions(result_map),
         }
 
     def _run_tier2(
@@ -1025,13 +1032,7 @@ class RuntimeRemediationCoordinator:
         if verify_error:
             audit.error = safe_verify_error
 
-        raw_actions = execution.get("actions", [])
-        safe_actions = sanitize_tier2_value(raw_actions)
-        executed_actions = (
-            [dict(item) for item in safe_actions if isinstance(item, Mapping)]
-            if isinstance(safe_actions, list)
-            else []
-        )
+        executed_actions = _executed_actions(execution)
         log.info(
             "tier-2 execution case=%s actions=%s success=%s",
             ctx.case_id,

@@ -76,6 +76,10 @@ def exit_code(result: dict[str, Any]) -> int:
 
 
 def _end_like_ctrl_c(number: int, _frame: Any) -> None:
+    # A closed terminal and timeout(1) signal twice; the second one must not cut teardown() off.
+    for again in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(again) is _end_like_ctrl_c:
+            signal.signal(again, lambda _number, _frame: None)
     sys.exit(128 + number)
 
 
@@ -99,12 +103,12 @@ def run_plugin_cases(
             repeat=repeat, duration=duration, stop_on_fail=stop_on_fail,
         )
         code = exit_code(result)
-    except (CaseSelectionError, AgentSettingsError) as exc:
-        raise click.UsageError(str(exc)) from exc
     except click.ClickException:
         raise
     except Exception as exc:
         result, code = getattr(exc, "run_payload", {}), EXIT_NOT_FINISHED
+        if isinstance(exc, (CaseSelectionError, AgentSettingsError)) and not result.get("results"):
+            raise click.UsageError(str(exc)) from exc
         log.debug("run failed", exc_info=True)
         click.echo(f"error: {type(exc).__name__}: {exc}", err=True)
     except BaseException as exc:

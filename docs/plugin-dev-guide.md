@@ -369,7 +369,8 @@ def execute_remediation(self, case, decision, topology):
     return {"success": reconnect(topology), "comment": "reconnected"}
 ```
 
-- 失敗類型是環境、而且還有下一次嘗試時，core 先呼叫 `build_remediation_decision()` 選動作，再呼叫 `execute_remediation()` 執行。
+- 失敗類型是環境時，core 呼叫 `build_remediation_decision()` 選動作，在下一次嘗試之前呼叫 `execute_remediation()` 執行。最後一次嘗試選的動作不會執行。
+- 在這兩個 hook 裡 `fail()` 沒有作用；要停止整個 run，用下面的 `abort_run: True`。
 - `executor_key` 不在 `allowed_actions` 的動作不執行。沒有寫 `allowed_actions` 就不篩選，所以一定要列出來。
 - 修復後 core 重新跑一次完整的嘗試；通過的結果是 `Pass`，類型 `PassAfterRemediation`。
 - `execute_remediation()` 可以回傳 `abort_run: True` 與 `abort_reason`，表示修不好、整個 run 停止。
@@ -479,7 +480,7 @@ exit code: 0
 - 每個 case 在一輪裡只能有一個結果。有 case 沒有結果時，run 不會是 PASS，exit code 是 3。
 - `run_case()` 遇到停止條件會丟出例外結束 runner；攔下來也沒有用，之後的每次呼叫都會再丟一次。用 `finally` 做收尾。
 - 可以用 `run_case()` 就不要用 `record()`。
-- `run_pipeline(case, topology)` 只跑一次嘗試，不留任何檔案，適合在開發時試一個 case，不能用在正式測試。
+- `run_pipeline(case, topology)` 只給 plugin 自己的單元測試用：只跑一次嘗試，不留任何檔案，也沒有 `case["_artifact_dir"]`。開發時試一個 case，用 `testpilot ./my_plugin --case <id>`。
 
 ## 12. 執行、重複與結果檔
 
@@ -655,7 +656,7 @@ class Reporter:
 ```
 
 - 有 reporter 時，core 不再寫 `report.md`。Reporter 失敗時，core 寫預設報表並註明。
-- Run 被中斷、出錯，或在第一個 case 之前就停止時，不會呼叫 reporter；core 寫自己的報表。
+- Run 被中斷、出錯，或沒有任何 case 有結果時，不會呼叫 reporter；core 寫自己的報表。
 - 每一輪可能建立一次以上，所以建構時不要寫檔。
 - `RunResult` 有 `cases`、`run_id`、`run_date`、`plugin_name`、`plugin_version`、`artifact_dir`、`agent_trace_dir`、`round`、`status`、`cases_count`、`execution_policy`，以及 `prepare_run()` 給的 `artifacts`。
 - 格式用的套件由 plugin 自己宣告在 `dependencies`。

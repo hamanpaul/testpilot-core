@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import re
 from typing import Any
 
-from testpilot.core.case_utils import safe_float, safe_int, stringify_step_command
+from testpilot.core.case_utils import detached, safe_float, safe_int, stringify_step_command
 from testpilot.core.cleanup_result import (
     cleanup_exception_result,
     cleanup_failure_snapshot,
@@ -169,9 +169,10 @@ class ExecutionEngine:
     ) -> dict[str, Any]:
         """Copy and validate one plugin-projected public hook envelope."""
         try:
-            envelope = deepcopy(
-                {"data": data, "context": self._hook_context_data(ctx)}
-            )
+            envelope = {
+                "data": detached(data),
+                "context": deepcopy(self._hook_context_data(ctx)),
+            }
             try:
                 inspect.getattr_static(type(plugin), "project_hook_payload")
             except AttributeError:
@@ -245,13 +246,20 @@ class ExecutionEngine:
                 or type(projected_result.get("advice")) is not str
             ):
                 raise _HookPayloadProjectionError()
+            # The projector may hide texts, but not that the run has to stop.
+            controls = returned_envelope["data"]
+            evidence = self._merge_transport_evidence(dispatch_data.get("transport_result"))
+            if self._unknown_outcome(evidence):
+                controls["transport_result"] = evidence
+            if dispatch_data.get("abort_run") is True:
+                controls["abort_run"] = True
             return _ProjectedHookDispatch(
                 result=HookResult(
                     proceed=projected_result["proceed"],
                     advice=projected_result["advice"],
                 ),
                 public_data=public_data,
-                returned_data=returned_envelope["data"],
+                returned_data=controls,
             )
         except _HookPayloadProjectionError:
             raise
@@ -783,8 +791,11 @@ class ExecutionEngine:
                     unknown_comment += f": {_text(exc)}" if _text(exc) else ""
                     transport_evidence = self._merge_transport_evidence(transport_evidence, exc)
                 except Exception:
-                    log.error("teardown raised for case %s", runtime_case.get("id", "?"))
                     cleanup_result = cleanup_exception_result()
+                if cleanup_result is not None or unknown_outcome:
+                    # After Ctrl-C the case gets no result, so this line is all that tells about the bench.
+                    why = cleanup_result["reason_code"] if cleanup_result else unknown_comment
+                    log.error("teardown of case %s failed: %s", runtime_case.get("id", "?"), why)
 
         if cleanup_result is not None:
             prior_failure = failure_payload.get("failure_snapshot")
@@ -897,8 +908,12 @@ class ExecutionEngine:
 
     def run_single_attempt(self, plugin: Any, case: dict[str, Any]) -> dict[str, Any]:
         """One attempt without retry, in the shape ``PluginBase.run_pipeline`` returns."""
+        steps = case.get("steps")
+        limit = self.attempt_timeout_seconds(
+            steps_count=len(steps) if isinstance(steps, list) else 0, attempt_index=1, execution_policy={}
+        )
         attempt = self.execute_case_once(
-            plugin, case, attempt_index=1, attempt_timeout_seconds=0.0, runner={}
+            plugin, case, attempt_index=1, attempt_timeout_seconds=limit, runner={}
         )
         payload = {key: attempt[key] for key in ("verdict", "comment", "commands", "outputs")}
         if not attempt["abort_run"]:

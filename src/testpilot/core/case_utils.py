@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from copy import deepcopy
 import re
 from typing import Any
 
@@ -20,6 +22,18 @@ def safe_float(value: Any, default: float) -> float:
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+def detached(value: Any) -> Any:
+    """Copy *value*. What cannot be copied, such as a process or a lock, becomes its type name."""
+    try:
+        return deepcopy(value)
+    except Exception:
+        if isinstance(value, Mapping):
+            return {key: detached(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [detached(item) for item in value]
+        return f"<{type(value).__name__}>"
 
 
 def sanitize_case_id(case_id: str) -> str:

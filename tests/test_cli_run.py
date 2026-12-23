@@ -127,10 +127,33 @@ def test_a_run_that_is_killed_or_loses_its_terminal_ends_like_ctrl_c(loaded, tes
     assert stored_status(tmp_path) == "interrupted"
 
 
+@pytest.mark.parametrize("second", [signal.SIGTERM, signal.SIGHUP])
+def test_a_second_signal_does_not_cut_the_teardown_off(loaded, testpilot, signals, second):
+    """A closed terminal and timeout(1) send two."""
+    done = []
+    loaded(
+        execute_step=lambda *_args: signal.raise_signal(signal.SIGHUP),
+        teardown=lambda *_args: signal.raise_signal(second) or done.append("outlet off"),
+    )
+    assert testpilot("run", "demo").exit_code == 130
+    assert done == ["outlet off"]
+
+
 def test_a_run_under_nohup_outlives_its_terminal(loaded, testpilot, signals):
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     loaded(execute_step=lambda *_args: {"success": signal.raise_signal(signal.SIGHUP) is None, "output": ""})
     assert testpilot("run", "demo").exit_code == 0
+
+
+def test_the_tools_of_a_teardown_under_nohup_still_ignore_the_terminal(loaded, testpilot, signals):
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    seen = []
+    loaded(
+        execute_step=lambda *_args: signal.raise_signal(signal.SIGTERM),
+        teardown=lambda *_args: seen.append(signal.getsignal(signal.SIGHUP)),
+    )
+    assert testpilot("run", "demo").exit_code == 130
+    assert seen == [signal.SIG_IGN]
 
 
 def test_an_exit_inside_a_step_never_ends_a_script_with_0(loaded, tmp_path):
@@ -195,6 +218,15 @@ def test_a_repeat_with_an_incomplete_round_exits_with_3(loaded, testpilot, first
 
     loaded(runner=runner, prepare_run=prepare_run)
     assert testpilot("run", "demo", "--repeat", "2").exit_code == 3
+
+
+def test_a_case_that_disappears_during_a_repeat_exits_with_3_and_names_the_results(loaded, testpilot, tmp_path):
+    cases = [case("A")]
+    loaded(cases, teardown=lambda *_args: cases.clear())
+    done = testpilot("run", "demo", "--case", "A", "--repeat", "3")
+    assert done.exit_code == 3, done.output
+    assert "reason: round 2 error: no such case: A" in done.output and "/repeat-" in done.output
+    assert _summary(tmp_path)["round_counts"] == {"Pass": 1, "Incomplete": 1}
 
 
 def test_why_the_report_template_was_not_used_is_printed(loaded, testpilot, tmp_path):
