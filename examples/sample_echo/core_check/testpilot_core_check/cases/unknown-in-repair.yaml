@@ -1,0 +1,35 @@
+id: unknown-in-repair
+name: unknown-in-repair
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    cases:
+    - a
+    - b
+    a.verify_env.1: false
+    execute_remediation:
+      unknown: port dropped
+    plugin_root: '@WORK@'
+  args: []
+  files:
+    agent-config.yaml: |
+      hooks: {enabled_hooks: [on_failure, on_retry]}
+      remediation: {enabled: true, allowed_actions: [x]}
+expect:
+  exit: 3
+  status:
+  - aborted
+  rows:
+  - - a
+    - 1
+    - Fail
+    - FailEnv
+  hooks:
+  - a.setup_env.1
+  - a.verify_env.1
+  - a.teardown.1
+  - a.execute_remediation.1

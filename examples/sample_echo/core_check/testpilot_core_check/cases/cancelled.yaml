@@ -1,0 +1,25 @@
+id: cancelled
+name: cancelled
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    cases:
+    - a
+    - b
+    a.execute_step: CANCEL
+  args: []
+  files: {}
+expect:
+  exit: 130
+  status:
+  - interrupted
+  rows: []
+  hooks:
+  - a.setup_env.1
+  - a.verify_env.1
+  - a.execute_step.1
+  - a.teardown.1

@@ -74,79 +74,49 @@ ARCH="$(uname -m)"
 # ── Parse manifest ────────────────────────────────────────────────────────────
 info "Parsing manifest: ${MANIFEST_PATH}"
 
-PARSE_SCRIPT="$(mktemp /tmp/tp_bundle_parse.XXXXXX.py)"
-trap 'rm -f "$PARSE_SCRIPT"' EXIT
-
-cat > "$PARSE_SCRIPT" << 'PYEOF'
+# The same text as in install.sh, which has to stay a single file.
+PARSED="$(python3 - "$MANIFEST_PATH" <<'PY'
 import re, sys
+section, core, plugins = "", {}, []
+for line in open(sys.argv[1], encoding="utf-8"):
+    line = re.sub(r"(^|\s)#.*", "", line).rstrip()
+    top = re.match(r"([\w-]+):\s*(.*)", line)
+    item = re.match(r"""\s*(-\s+)?([\w-]+):\s*["']?([^\s"']*)""", line)
+    if top:
+        section, understood = top.group(1), top.group(1) != "plugins" or top.group(2) in ("", "[]")
+    elif section == "core" and item:
+        core[item.group(2)] = item.group(3)
+    elif section == "plugins" and line:
+        if item and item.group(1):
+            plugins.append({})
+        understood = item and plugins
+        if understood:
+            plugins[-1][item.group(2)] = item.group(3)
+    if section == "plugins" and not understood:
+        sys.exit("not understood: " + line.strip())
+print("CORE_REPO=" + core.get("repo", ""))
+print("CORE_VERSION=" + core.get("version", ""))
+for plugin in plugins:
+    print("PLUGIN=" + "|".join(plugin.get(key, "") for key in ("name", "repo", "version")))
+PY
+)" || fail "Cannot read the install manifest: ${MANIFEST_PATH}"
 
-manifest_path = sys.argv[1]
-text = open(manifest_path).read()
-
-section = None
-core = {}
-plugins = []
-cur_plugin = {}
-
-for raw_line in text.split('\n'):
-    line = raw_line
-
-    if re.match(r'^core:', line):
-        if cur_plugin:
-            plugins.append(cur_plugin); cur_plugin = {}
-        section = 'core'; continue
-    if re.match(r'^plugins:', line):
-        if cur_plugin:
-            plugins.append(cur_plugin); cur_plugin = {}
-        section = 'plugins'; continue
-    if re.match(r'^\S', line) and not line.startswith('#'):
-        if cur_plugin:
-            plugins.append(cur_plugin); cur_plugin = {}
-        section = None; continue
-
-    if section == 'core':
-        m = re.match(r'\s+repo:\s+(\S+)', line)
-        if m: core['repo'] = m.group(1)
-        m = re.match(r'\s+version:\s+["\']?([0-9][^\s"\']*)["\']?', line)
-        if m: core['version'] = m.group(1)
-
-    elif section == 'plugins':
-        m = re.match(r'\s+-\s+name:\s+(\S+)', line)
-        if m:
-            if cur_plugin: plugins.append(cur_plugin)
-            cur_plugin = {'name': m.group(1)}
-            continue
-        if cur_plugin:
-            m = re.match(r'\s+repo:\s+(\S+)', line)
-            if m: cur_plugin['repo'] = m.group(1)
-            m = re.match(r'\s+version:\s+["\']?([0-9][^\s"\']*)["\']?', line)
-            if m: cur_plugin['version'] = m.group(1)
-
-
-if cur_plugin:
-    plugins.append(cur_plugin)
-
-print(f"CORE_REPO={core.get('repo','')}")
-print(f"CORE_VERSION={core.get('version','')}")
-for p in plugins:
-    print(f"PLUGIN={p.get('name','')}|{p.get('repo','')}|{p.get('version','')}")
-PYEOF
-
-PARSED="$(python3 "$PARSE_SCRIPT" "$MANIFEST_PATH")"
-
-CORE_REPO=""
+CORE_REPO="hamanpaul/testpilot-core"
 CORE_VERSION=""
 declare -a PLUGIN_ENTRIES=()
 
 while IFS= read -r parsed_line; do
     case "$parsed_line" in
-        CORE_REPO=*)      CORE_REPO="${parsed_line#CORE_REPO=}" ;;
+        CORE_REPO=?*)     CORE_REPO="${parsed_line#CORE_REPO=}" ;;
         CORE_VERSION=*)   CORE_VERSION="${parsed_line#CORE_VERSION=}" ;;
         PLUGIN=*)         PLUGIN_ENTRIES+=("${parsed_line#PLUGIN=}") ;;
     esac
 done <<< "$PARSED"
 
-CORE_REPO="${CORE_REPO:-hamanpaul/testpilot-core}"    # same default as install.sh
+for wanted in ${SELECTED_PLUGINS//,/ }; do
+    printf '%s\n' "${PLUGIN_ENTRIES[@]:-}" | cut -d'|' -f1 | grep -qxF -- "${wanted%@*}" \
+        || fail "Plugin ${wanted%@*} is not in the install manifest. Bundle NOT produced."
+done
 
 # ── Helper: resolve a repo's latest release tag (sans leading v) ──────────────
 # core/plugins may be unpinned in the manifest: resolve latest at build time so
@@ -243,7 +213,7 @@ info "Staging dir: ${STAGE_DIR}"
 
 # Ensure stage dir is cleaned on failure (but NOT on success — we tar it)
 CLEANUP_STAGE=true
-trap 'if $CLEANUP_STAGE; then rm -rf "$STAGE_DIR"; fi; rm -f "$PARSE_SCRIPT"' EXIT
+trap 'if $CLEANUP_STAGE; then rm -rf "$STAGE_DIR"; fi' EXIT
 
 # ── Download release wheels (NEVER rebuild — hatchling is not byte-reproducible)
 _download_wheel() {

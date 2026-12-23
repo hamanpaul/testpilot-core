@@ -1,0 +1,33 @@
+id: step-false-comment-hidden
+name: step-false-comment-hidden
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    execute_step:
+      success: false
+    hide:
+    - comment
+  args: []
+  files: {}
+expect:
+  exit: 1
+  rows:
+  - - a
+    - 1
+    - Fail
+    - FailTest
+  status:
+  - ok
+  hooks:
+  - a.setup_env.1
+  - a.verify_env.1
+  - a.execute_step.1
+  - a.teardown.1
+  - a.setup_env.2
+  - a.verify_env.2
+  - a.execute_step.2
+  - a.teardown.2

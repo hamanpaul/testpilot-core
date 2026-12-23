@@ -1,0 +1,16 @@
+id: runner-rebuilds-case
+name: runner-rebuilds-case
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    rebuild: true
+  args: []
+  files: {}
+expect:
+  exit: 3
+  hooks: []
+  rows: []

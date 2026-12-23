@@ -6,9 +6,18 @@ from pathlib import Path
 
 import pytest
 
+import testpilot
+from tests import test_installer
 from tests.test_installer import _run_installer, _write_stub, fake_home, gh_log, stubs, uv_log  # noqa: F401
 
+ROOT = Path(testpilot.__file__).resolve().parents[2]
 MANIFEST = 'core:\n  distribution: testpilot-core\n  version: "0.3.0"\nplugins: []\n'
+
+
+@pytest.fixture(autouse=True)
+def the_installer_of_this_source(monkeypatch) -> None:
+    """Run the install.sh that belongs to the imported testpilot, whichever source that is."""
+    monkeypatch.setattr(test_installer, "INSTALL_SH", ROOT / "scripts" / "install.sh")
 
 
 @pytest.fixture()
@@ -61,6 +70,7 @@ def test_a_plugin_is_never_dropped_silently(fake_home, stubs, share) -> None:  #
     result = _run_installer(fake_home, stubs)
     assert result.returncode != 0
     assert "Not part of this installation: old_plugin." in result.stderr
+    assert "TESTPILOT_MANIFEST" in result.stderr and "delete the renamed folder" in result.stderr
     assert marker.exists()
 
 
@@ -99,6 +109,7 @@ def test_release_without_a_wheel_uses_git_and_never_shows_the_token(fake_home, t
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     _write_stub(bin_dir / "gh", "#!/bin/sh\nexit 1\n")
+    _write_stub(bin_dir / "printf", "#!/bin/sh\nexit 1\n")  # a program would show its arguments in the process list
     _write_stub(
         bin_dir / "uv",
         f"""#!/bin/sh

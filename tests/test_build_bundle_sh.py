@@ -7,6 +7,9 @@ These tests encode the contract for the build-bundle script:
 - Pins requirements.txt
 """
 import pathlib
+import re
+
+import testpilot
 
 SH = (pathlib.Path(__file__).resolve().parents[1] / "scripts" / "build-bundle.sh").read_text()
 
@@ -68,3 +71,13 @@ def test_third_party_deps_resolved_from_first_party_wheels():
     assert "THIRD_PARTY_DEPS=" not in SH, (
         "third-party deps must not be hand-enumerated as bare package names"
     )
+
+
+def test_reads_a_manifest_with_the_text_install_sh_has():
+    # install.sh ships as a single file, so the parser exists twice.
+    scripts = pathlib.Path(testpilot.__file__).resolve().parents[2] / "scripts"
+    first, second = (
+        re.findall(r"(?s)<<'PY'\n(import re, sys\nsection.*?)\nPY\n", (scripts / name).read_text())
+        for name in ("install.sh", "build-bundle.sh")
+    )
+    assert len(first) == 1 and first == second

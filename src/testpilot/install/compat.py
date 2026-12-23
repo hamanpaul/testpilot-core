@@ -1,7 +1,10 @@
 from __future__ import annotations
+
 from dataclasses import dataclass, field
-from testpilot.core.plugin_loader import _check_api_compat
+
 from testpilot.core.plugin_base import IncompatiblePluginError
+from testpilot.core.plugin_loader import _check_api_compat
+
 
 @dataclass
 class CompatReport:
