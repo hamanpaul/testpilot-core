@@ -28,8 +28,9 @@ def test_askpass_helper_reads_token_from_env_not_literal():
     # The old leaky pattern wrote the token via printf %s substitution:
     #   printf '#!/bin/sh\necho "%s"\n' "$GH_TOKEN"
     assert 'echo "%s"' not in SH, "askpass helper still substitutes the literal token"
-    # The helper body must reference $GH_TOKEN (resolved when git calls it).
-    assert "exec printf" in SH
+    # The helper body must reference $GH_TOKEN (resolved when git calls it), and
+    # `exec` would start the external printf with the token in the process list.
+    assert "exec printf" not in SH
     assert '"$GH_TOKEN"' in SH
 
 

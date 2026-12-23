@@ -18,7 +18,11 @@ def share(fake_home: Path) -> Path:  # noqa: F811
 
 def _old_environment(path: Path, plugin: str = "") -> Path:
     (path / "bin").mkdir(parents=True)
-    _write_stub(path / "bin" / "python", f"#!/bin/sh\necho {plugin}\n" if plugin else "#!/bin/sh\n")
+    if plugin:  # its interpreter may be gone, so only the metadata counts
+        info = path / "lib" / "python3.9" / "site-packages" / f"{plugin}-1.0.dist-info"
+        info.mkdir(parents=True)
+        (info / "METADATA").write_text(f"Name: {plugin}\nVersion: 1.0\n", encoding="utf-8")
+        (info / "entry_points.txt").write_text(f"[testpilot.plugins]\n{plugin} = x:Plugin\n", encoding="utf-8")
     _write_stub(path / "bin" / "testpilot", "#!/bin/sh\necho old\n")
     (path / "marker").write_text("old", encoding="utf-8")
     return path / "marker"
@@ -48,7 +52,7 @@ def test_success_leaves_only_the_new_environment(fake_home, stubs, share) -> Non
     (share / ".last-good.txt").write_text("x", encoding="utf-8")
     result = _run_installer(fake_home, stubs)
     assert result.returncode == 0, result.stderr
-    assert sorted(p.name for p in share.iterdir()) == [".venv"]
+    assert sorted(p.name for p in share.iterdir()) == [".lock", ".venv"]
     assert not (share / ".venv" / "marker").exists()
 
 

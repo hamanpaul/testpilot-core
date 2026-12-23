@@ -178,7 +178,7 @@ _collect() {
     warn "No wheel asset for ${label} ${version}; using git+https"
     if [[ -n "${GH_TOKEN:-}" ]]; then
         # git asks this helper for the password; it reads the token from the environment.
-        printf '#!/bin/sh\nexec printf '\''%%s\\n'\'' "$GH_TOKEN"\n' > "$ASKPASS_HELPER"
+        printf '#!/bin/sh\nprintf '\''%%s\\n'\'' "$GH_TOKEN"\n' > "$ASKPASS_HELPER"
         chmod 700 "$ASKPASS_HELPER"
         export GIT_ASKPASS="$ASKPASS_HELPER"
     fi
@@ -210,23 +210,27 @@ _collect_online() {
 
     # Any other top-level key ends a section, so the values of an unknown section
     # can never be taken for those of the last plugin.
-    local parsed line core_version="" core_api="" plugin name repo version wanted
+    local parsed line core_version="" core_api="" installed plugin name repo version wanted
     local -a plugins=()
     parsed="$(python3 - "$manifest" <<'PY'
 import re, sys
 section, core, plugins = "", {}, []
 for line in open(sys.argv[1], encoding="utf-8"):
-    top = re.match(r"([\w-]+):", line)
+    line = re.sub(r"(^|\s)#.*", "", line).rstrip()
+    top = re.match(r"([\w-]+):\s*(.*)", line)
+    item = re.match(r"""\s*(-\s+)?([\w-]+):\s*["']?([^\s"']*)""", line)
     if top:
-        section = top.group(1)
-        continue
-    item = re.match(r"""\s+(-\s+)?(name|repo|version):\s+["']?([^\s"'#]+)""", line)
-    if item and section == "core":
+        section, understood = top.group(1), top.group(1) != "plugins" or top.group(2) in ("", "[]")
+    elif section == "core" and item:
         core[item.group(2)] = item.group(3)
-    elif item and section == "plugins":
-        if item.group(1):
+    elif section == "plugins" and line:
+        if item and item.group(1):
             plugins.append({})
-        plugins[-1][item.group(2)] = item.group(3)
+        understood = item and plugins
+        if understood:
+            plugins[-1][item.group(2)] = item.group(3)
+    if section == "plugins" and not understood:
+        sys.exit("not understood: " + line.strip())
 print("CORE=" + core.get("version", ""))
 for plugin in plugins:
     print("PLUGIN=" + "|".join(plugin.get(key, "") for key in ("name", "repo", "version")))
@@ -241,6 +245,14 @@ PY
 
     [[ -n "$core_version" ]] || core_version="$(_resolve_latest_version "$CORE_REPO")" \
         || fail "Could not resolve latest core release for ${CORE_REPO}."
+    # The default manifest can be behind a release; it never takes core back.
+    if [[ -z "$TESTPILOT_MANIFEST" ]]; then
+        installed="$(compgen -G "${VENV}/lib/python*/site-packages/testpilot_core-*.dist-info" | head -n 1 || true)"
+        installed="${installed##*/testpilot_core-}"
+        installed="${installed%.dist-info}"
+        [[ "$(printf '%s\n' "$installed" "$core_version" | sort -V | tail -n 1)" == "$core_version" ]] \
+            || fail "The install manifest names core ${core_version}, older than the installed ${installed}. Nothing was changed."
+    fi
     _collect "$CORE_REPO" "$core_version" "core"
     compgen -G "${WORK}/core/*.whl" >/dev/null && core_api="$(_read_wheel_api_version "$WORK"/core/*.whl)"
     info "Core ${core_version}, SDK API ${core_api:-unknown}"
@@ -263,7 +275,6 @@ PY
     done
 }
 
-if [[ -n "$OFFLINE_BUNDLE" ]]; then _collect_offline; else _collect_online; fi
 
 # ── 2. Replace the environment ───────────────────────────────────────────────
 _put_back() {
@@ -274,12 +285,19 @@ _put_back() {
 }
 
 _plugins() {
-    "$1/bin/python" -I -c 'from importlib.metadata import entry_points
-print(*sorted({entry.name for entry in entry_points(group="testpilot.plugins")}), sep="\n")' 2>/dev/null || true
+    "$PYTHON" -I -c 'import glob, sys
+from importlib.metadata import distributions
+found = distributions(path=glob.glob(sys.argv[1] + "/lib/python*/site-packages"))
+print(*sorted({e.name for d in found for e in d.entry_points if e.group == "testpilot.plugins"}), sep="\n")' "$1"
 }
 
-[[ -d "$PREVIOUS" ]] && _put_back    # an earlier run was stopped before it was done
 mkdir -p "$TESTPILOT_HOME"
+exec 9> "${TESTPILOT_HOME}/.lock"
+flock -n 9 || fail "Another installer is running. Nothing was changed."
+[[ -d "$PREVIOUS" ]] && _put_back    # an earlier run was stopped before it was done
+
+if [[ -n "$OFFLINE_BUNDLE" ]]; then _collect_offline; else _collect_online; fi
+PYTHON="$(python3 -c 'import sys; print(sys._base_executable)')"    # python3 can be the one in .venv
 [[ -d "$VENV" ]] && mv "$VENV" "$PREVIOUS"
 trap '_put_back; rm -rf "$WORK" "$ASKPASS_HELPER"' EXIT
 
@@ -287,41 +305,49 @@ info "Creating ${VENV} ..."
 # One resolver transaction for core and plugins: a plugin's own requirements are
 # installed too, and a plugin that does not accept this core stops the installation.
 if command -v uv >/dev/null 2>&1; then
-    uv venv "$VENV" --python "$(command -v python3)"
+    uv venv "$VENV" --python "$PYTHON"
     [[ -x "${VENV}/bin/python" ]] || fail "Virtualenv creation failed: ${VENV}/bin/python is missing or not executable."
     uv pip install --python "${VENV}/bin/python" "${SPEC[@]}"
 else
-    python3 -m venv "$VENV" || fail "Virtualenv creation failed (python3 -m venv)."
+    "$PYTHON" -m venv "$VENV" || fail "Virtualenv creation failed (python3 -m venv)."
+    "${VENV}/bin/python" -m pip uninstall --quiet --yes setuptools    # before: a plugin may ask for it
     "${VENV}/bin/python" -m pip install --disable-pip-version-check --no-compile "${SPEC[@]}"
     # Nothing uses pip afterwards, and it is larger than testpilot with all its dependencies.
-    "${VENV}/bin/python" -m pip uninstall --quiet --yes setuptools wheel pip
+    "${VENV}/bin/python" -m pip uninstall --quiet --yes pip
 fi
 
 if [[ -d "$PREVIOUS" ]]; then
     lost="$(LC_ALL=C comm -23 <(_plugins "$PREVIOUS") <(_plugins "$VENV"))"
     [[ -z "$lost" ]] || fail "Not part of this installation: ${lost//$'\n'/, }.
-        Keep it: stay on the installed testpilot-core until the plugin has a release for the new one.
-        Drop it: delete ${VENV} and run the installer again."
+        Keep it: list it in a manifest of your own (TESTPILOT_MANIFEST) with a release for this core.
+        Drop it: rename ${VENV}, run the installer again, then delete the renamed folder."
 fi
 
 info "Running post-install gate: testpilot --verify-install ..."
-"${VENV}/bin/testpilot" --verify-install \
+TESTPILOT_HOME="$WORK" TESTPILOT_BIN_DIR="$WORK" "${VENV}/bin/testpilot" --verify-install \
     || fail "Post-install gate FAILED. The installation may be incomplete."
-trap 'rm -rf "$WORK" "$ASKPASS_HELPER"' EXIT
-rm -rf "$PREVIOUS" "${TESTPILOT_HOME}/.wheel-cache" "${TESTPILOT_HOME}/.last-good.txt"
-ok "Installed: ${VENV}"
-
-# ── 3. Wrapper, skill, leftovers of older installation methods ───────────────
 mkdir -p "$TESTPILOT_BIN_DIR" "$TESTPILOT_SKILLS_DIR"
 printf '#!/usr/bin/env sh\nexec "%s" "$@"\n' "${VENV}/bin/testpilot" > "${TESTPILOT_BIN_DIR}/testpilot"
 chmod +x "${TESTPILOT_BIN_DIR}/testpilot"
+trap 'rm -rf "$WORK" "$ASKPASS_HELPER"' EXIT
+[[ ! -d "$PREVIOUS" ]] || mv "$PREVIOUS" "${VENV}.old.$$"    # from here on the new one counts
+rm -rf "${VENV}".old.* "${TESTPILOT_HOME}/.wheel-cache" "${TESTPILOT_HOME}/.last-good.txt" \
+    || warn "Some old files in ${TESTPILOT_HOME} could not be deleted."
+ok "Installed: ${VENV}"
+
+# ── 3. Wrapper, skill, leftovers of older installation methods ───────────────
 
 "${VENV}/bin/python" -c '
 import importlib.resources, pathlib, shutil, sys
 target = pathlib.Path(sys.argv[1])
-if target.exists():
+source = importlib.resources.files("testpilot") / "_skills" / target.name
+if not source.is_dir():
+    sys.exit("This testpilot-core has no skill " + target.name + ".")
+if target.is_symlink():
+    target.unlink()
+elif target.exists():
     shutil.rmtree(target)
-shutil.copytree(str(importlib.resources.files("testpilot") / "_skills" / target.name), str(target))
+shutil.copytree(str(source), str(target))
 ' "${TESTPILOT_SKILLS_DIR}/${SKILL_NAME}" && ok "Skill copied: ${TESTPILOT_SKILLS_DIR}/${SKILL_NAME}" \
     || warn "The skill was not copied."
 
