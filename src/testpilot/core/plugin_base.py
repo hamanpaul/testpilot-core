@@ -251,7 +251,7 @@ class PluginBase(ABC):
         """Return a reporter instance for this plugin.
 
         Defaults to None: core writes ``report.md``, or fills ``report_template()``.
-        Override to provide a reporter implementing the IReporter protocol.
+        Override to return an object with ``build_reports(run_result)``.
         """
         return None
 

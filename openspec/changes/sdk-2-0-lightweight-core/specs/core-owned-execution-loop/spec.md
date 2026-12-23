@@ -15,7 +15,7 @@
 - **THEN** case 是 `FailConfig`，comment 指出是哪個 hook，而且沒有重試
 
 ### Requirement: 結果無法確認時停止整個 run
-Plugin SHALL 以 `raise OutcomeUnknown(...)`、`"outcome": "unknown"`，或放在 `transport_result` 的收據，說明命令的結果無法確認。Core SHALL 記成 `FailEnv`、不重試、不 teardown，並停止整個 run。Core MUST NOT 從其他欄位的字詞猜測。
+Plugin SHALL 以 `raise OutcomeUnknown(...)`、`"outcome": "unknown"`，或 `transport_result` 裡指南列出的收據寫法，說明命令的結果無法確認。Core SHALL 記成 `FailEnv`、不重試、不 teardown，並停止整個 run。Core MUST NOT 從其他欄位的字詞猜測。
 
 #### Scenario: 逾時的命令
 - **WHEN** 一個 step 以 `OutcomeUnknown` 結束

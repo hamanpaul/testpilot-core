@@ -6,7 +6,7 @@
 
 | 選擇 | 要做的事 |
 |---|---|
-| 留在 1.x | Plugin 的 `dependencies` 維持 `testpilot-core<1.0`，環境也留在 0.3.x。1.x 與 2.0 的 plugin 不能裝在同一個環境 |
+| 留在 1.x | Plugin 的 `dependencies` 維持 `testpilot-core<1.0`，環境也不更新到 1.0。1.x 與 2.0 的 plugin 不能裝在同一個環境 |
 | 遷移 | 照第 3 節改 plugin，依賴改成 `testpilot-core>=1.0,<2.0`，再更新環境 |
 
 ## 2. 更新安裝
@@ -71,6 +71,9 @@ testpilot --verify-install
 | `PreparedRun.run_start_gate`、`PreparedRun.effective_role_plan` | 沒有。`no_io` 還在，但沒有作用 |
 | Core 自動呼叫的 `capture_dut_firmware_version()` | Plugin 自己讀版本，用 `report_fields(None)` 放進報表 |
 | `--dut-fw-ver`；`run_plugin_cases(…, dut_fw_ver)` 的參數 | 同上；需要手動輸入就放進 testbed |
+| `run_plugin_cases()` 執行完會返回 | 不再返回，直接用 run 的 exit code 結束指令。寫在它後面的程式要搬走 |
+| `MarkdownReporter`、`JsonReporter`、`HtmlReporter`、`generate_reports()` 的頻段欄位與頻段統計 | 名稱還在，但只依每列的 `result`（`Pass`／`Fail`）或 `diagnostic_status` 計數。只有 `result_5g` 這類欄位的失敗會算進 `other_cases`，不算進 `failed_cases`；每列要自己填 `result` |
+| Reporter 收到的 `run_result` 的 `fw_ver`、`fw_ver_source`、`dut_log_path`、`sta_log_path`、`timing_rows`、`agent_trace_count`、`run_started_monotonic`、`run_started_at_iso`、`first_case_started_monotonic`、`first_case_started_at_iso`、`version_manifest`，以及每個 case 的 `source_row`、`seq_start`、`seq_end`、`drift`、`dut_log_lines`、`sta_log_lines` | 沒有。剩下的欄位見指南第 13 節；韌體版本與 log 路徑由 plugin 自己交給自己的 reporter <!-- doc-drift-ignore --> |
 | `run_one_case(…, run_backend=…)` | 用替身 plugin 或替身工具測試 |
 | `testpilot.transport`、`testpilot.runtime` | 不存在 |
 | `COPILOT_PROVIDER_*`、`COPILOT_MODEL` 環境變數，Copilot SDK 與 Azure 登入 | 沒有。需要 agent 修環境時用 `request_takeover()`（指南第 14 節） |
@@ -84,7 +87,7 @@ testpilot --verify-install
 |---|---|
 | Hook 的回傳值當成真假值 | `setup_env()`、`verify_env()`、`evaluate()` 必須剛好回傳 `True`／`False`；step 的 `success` 也是。其他值是 `FailConfig`、不重試 |
 | 沒有分類的失敗是 `Inconclusive` | 依階段：環境 → `FailEnv`，step 與判定 → `FailTest`。`Inconclusive` 留給例外 |
-| Core 從 step 結果的各種欄位猜測命令是否完成 | 只看 plugin 明確說出來的：`"outcome": "unknown"`、`raise OutcomeUnknown(…)`，或放在 `transport_result` 的收據。寫在 `captured` 等自己的欄位裡不算 |
+| Core 從 step 結果的各種欄位猜測命令是否完成 | 只看 plugin 明確說出來的：`"outcome": "unknown"` 或 `raise OutcomeUnknown(…)`。放在 `transport_result` 的收據只認得指南第 5 節列出的寫法；寫在 `captured` 等自己的欄位裡不算 |
 | 工具回報 `pending_human`（等待人處理） | Core 不認識這個字。Plugin 要當成無法確認的結果處理 |
 | 自己的 runner 是 `run(orchestrator, plugin_name, case_ids, dut_fw_ver, provider_config)`，回傳值就是結果 | `run(context)`；回傳值忽略。用 `context.run_case()` 或 `context.record()` 留下結果 |
 | 沒有 reporter 時不執行任何 case | 一律執行，並產生 `report.md` |

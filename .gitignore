@@ -36,6 +36,7 @@ configs/testbed.yaml.bak
 .copilot-testpilot.tags
 .superpowers/
 report.*.json
+/agent-check-*.json
 /*.xlsx
 /*.xls
 /*.xlsm

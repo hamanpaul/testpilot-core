@@ -5,7 +5,7 @@
 
 #### Scenario: Runner 少記一個 case
 - **WHEN** runner 結束時還有選到的 case 沒有結果
-- **THEN** run 的狀態是 `error`，整體結果不是 PASS，exit code 為 3
+- **THEN** 整體結果不是 PASS，exit code 為 3
 
 #### Scenario: Runner 攔下停止
 - **WHEN** runner 攔下 `run_case()` 的停止例外後繼續

@@ -29,7 +29,7 @@
 | #35 | 執行輸出要有重要欄位 | 只記錄 plugin 列在 `testbed_report_keys` 的值，加上檔案的路徑、hash 與產生它的 plugin | testbed 可能有密碼 |
 | #66 G4 | 不整批刪除 serialwrap、role plan 與 testbed | 除了 testbed 都刪除 | #72 較新 |
 | #66 G3 | 驗證硬體 plugin | 遷移之前無法驗證 | 它們 import 已移除的名稱 |
-| #68 | 七個 CLI、最新的模型與最高的 effort | 四個 adapter；對確切的版本、模型與 effort 通過 `agent-check` 之前都不啟用。copilot 預設 `claude-opus-4.8` | gemini 沒有可用的登入；agy 與 grok 沒有執行過，agy 也沒有關掉自己工具的選項 |
+| #68 | 七個 CLI、最新的模型與最高的 effort | 七個 adapter；對確切的版本、模型與 effort 通過 `agent-check` 之前都不啟用，目前一個都還沒通過。copilot 預設 `claude-opus-4.8` | `agent-check` 需要 owner 的登入。只有 claude、grok 與 agy 會列出自己的工具；其他四個沒有列，`agent-check` 看不出它們的內建工具是否真的關掉 |
 | #68 | Core 只定義介面 | Core 也執行工具伺服器：提供 plugin 的工具、計算次數、截短過長的結果 | 一份有測試的實作，而不是每個 plugin 一份 |
 | #68 | 限定一個實體裝置、一個來源、少量進行中的命令 | Core 只保證一次一個呼叫；裝置與來源由 plugin 的工具負責 | Core 不認識裝置 |
 | #68 | 環境失敗時接手 | 只在最後一次嘗試、`setup_env()` 或 `verify_env()` 剛好回傳 `False` 之後。超過時間才修好仍是 `FailEnv` | 多一次嘗試會把修好的環境重設 |

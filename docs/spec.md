@@ -4,7 +4,7 @@
 
 ## 1. 三條界線
 
-1. **Core 不認識領域。** 原始碼、wheel 與 template 裡沒有板子、通訊方式、產品或 plugin 的名稱。操作待測目標的是 plugin。
+1. **Core 不認識領域。** 原始碼、wheel 與 template 裡沒有板子、通訊方式、產品或 plugin 的名稱；只有遷移指南例外。操作待測目標的是 plugin。
 2. **判定屬於 plugin。** Core 不把失敗變成通過，也不把通過變成失敗；template 只能顯示結果。
 3. **結果無法確認時不是成功。** 不重送、不重試、不 teardown，整個 run 停止。
 
