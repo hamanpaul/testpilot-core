@@ -164,7 +164,7 @@ def test_a_record_that_cannot_be_written_does_not_change_the_end(tmp_path, caplo
 
 @pytest.mark.parametrize("error, detail", [
     (Refused("fake is not installed"), "fake is not installed"),
-    (OSError(8, "Exec format error", "/home/somebody/bin/fake"), "OSError"),  # only the type: the text holds a path
+    (OSError(8, "Exec format error", "/opt/somebody/bin/fake"), "OSError"),  # only the type: the text holds a path
 ])
 def test_a_cli_that_cannot_start_is_refused(take_over, error, detail):
     def launch(*_args, **_options):

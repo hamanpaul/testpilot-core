@@ -208,6 +208,8 @@ def test_migration_guide_names_every_removed_symbol():
     (GUIDE, "磁碟滿或資料夾不能寫時，這份記錄會缺少"),
     (GUIDE, "core 2.0 從不呼叫這兩個 hook。改用 `request_takeover()`"),
     (GUIDE, "要原樣傳入選到的 case"),
+    (GUIDE, "第二次成功，結果就是 `Pass`"),
+    (GUIDE, "從資料夾安裝（`pip install ./my_plugin`）則一律是 `false`"),
     (GUIDE, "會改名為 `testbed.yaml.bak`"),
     (MIGRATION, "Core 不再安裝 serialwrap"),
     (MIGRATION, "設定 `SERIALWRAP_BIN` 或 `PATH`"),

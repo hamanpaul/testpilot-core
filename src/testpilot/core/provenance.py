@@ -89,8 +89,10 @@ def git_state(root: Path) -> dict[str, Any]:
 def _install_kind(distribution: Any) -> str:
     if distribution is None:
         return "path"
-    direct = json.loads(distribution.read_text("direct_url.json") or "{}")
-    return "editable" if direct.get("dir_info", {}).get("editable") else "wheel"
+    folder = json.loads(distribution.read_text("direct_url.json") or "{}").get("dir_info")
+    if folder is None:
+        return "wheel"
+    return "editable" if folder.get("editable") else "folder"
 
 
 def _record_mismatch(root: Path, distribution: Any, digests: Mapping[str, str]) -> list[str]:
@@ -128,7 +130,7 @@ def describe_package(root: Path, distribution: Any, version: str) -> dict[str, A
         digests = hash_files(root, distribution)
         first = _FIRST_SEEN.setdefault(root, digests)
         entry.update(files=len(digests), sha256=_combined(first), install=_install_kind(distribution))
-        if entry["install"] == "wheel":
+        if entry["install"] in ("wheel", "folder"):
             entry["record_mismatch"] = _record_mismatch(root, distribution, digests)
         else:
             entry["git"] = git_state(root)
@@ -156,6 +158,8 @@ def unfixed_reasons(packages: Mapping[str, Mapping[str, Any]]) -> list[str]:
     for name, entry in packages.items():
         if "error" in entry:
             reasons.append(f"{name}: not collected ({entry['error']})")
+        if entry.get("install") == "folder":  # pip builds from a folder and does not note its commit
+            reasons.append(f"{name}: installed from a folder, commit unknown")
         if entry.get("record_mismatch"):
             reasons.append(f"{name}: installed files differ from the wheel")
         if entry.get("git", {}).get("state", "committed") != "committed":

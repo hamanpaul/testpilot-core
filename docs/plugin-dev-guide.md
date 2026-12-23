@@ -102,6 +102,7 @@ class Plugin(PluginBase):
 
     def execute_step(self, case: dict[str, Any], step: dict[str, Any], topology: Any) -> dict[str, Any]:
         output = ""
+        log = Path(case["_artifact_dir"], f"{step['id']}-{case['_attempt_index']}.log")
         for line in step_command_lines(step["command"]):
             try:
                 done = subprocess.run(
@@ -110,11 +111,11 @@ class Plugin(PluginBase):
                 )
             except subprocess.TimeoutExpired:
                 raise OutcomeUnknown(f"{step['id']}: no answer in {step['timeout']} s") from None
-            output += done.stdout
+            output += done.stdout + done.stderr
+            log.write_text(output, encoding="utf-8")
             if done.returncode != 0:
                 fail(case, "FailTest", f"{step['id']}: exit code {done.returncode}")
                 return {"success": False, "output": output}
-        Path(case["_artifact_dir"], f"{step['id']}.log").write_text(output, encoding="utf-8")
         return {"success": True, "output": output}
 
     def evaluate(self, case: dict[str, Any], results: dict[str, Any]) -> bool:
@@ -171,11 +172,13 @@ python3 -m venv .venv
 .venv/bin/testpilot run my_plugin
 ```
 
+建立 plugin 需要 `hatchling`，pip 會自己下載。**改了程式要重新安裝，否則 `testpilot run` 仍執行舊的那份**；開發時用路徑模式，或 `pip install -e ./my_plugin`。
+
 `list-cases` 只看得到已安裝的 plugin。兩種方式都把結果寫到目前資料夾（或 `--root`）的 `plugins/<name>/reports/`。
 
 ## 3. Case 檔
 
-`load_cases_dir(self.cases_dir)` 讀 `cases/` 的每個 `*.yaml`／`*.yml`；檔名以 `_` 開頭的略過。任何一個檔不合格，整批都不執行，訊息會列出全部問題。
+`load_cases_dir(self.cases_dir)` 讀 `cases/` 的每個 `*.yaml`／`*.yml`；依檔名排序，檔名以 `_` 開頭的略過。任何一個檔不合格，整批都不執行，訊息會列出全部問題。
 
 | 欄位 | 必填 | 規則 |
 |---|---|---|
@@ -191,7 +194,7 @@ python3 -m venv .venv
 其他欄位都是 plugin 自己的，core 不讀。
 
 - **判定條件放在 case 檔**，不要寫死在程式裡。改了條件就要重跑，不能沿用舊結果；`run.json` 記著每個 case 的 hash。
-- 自己的欄位在載入時檢查：覆寫 `validate_case(case)`，不合格就 `raise CaseValidationError("…")`；core 在執行前對每個選到的 case 呼叫它。`require_non_empty_string`、`validate_string_list`、`require_mapping`、`require_string_mapping`、`require_bool` 可以直接用，都收 `source=` 與 `field=`。`load_case(path)` 讀單一檔。
+- 自己的欄位在載入時檢查：覆寫 `validate_case(case)`，不合格就 `raise CaseValidationError("…")`；core 在執行前對每個選到的 case 呼叫它，遇到第一個不合格的就停止。`require_non_empty_string`、`validate_string_list`、`require_mapping`、`require_string_mapping`、`require_bool` 可以直接用，都收 `source=` 與 `field=`。`load_case(path)` 讀單一檔。
 
 ## 4. 每個階段要回傳什麼
 
@@ -275,7 +278,7 @@ return {"success": False, "transport_result": receipt}       # 收據裡有 part
 
 Core 只看得到 plugin 說出來的事。工具回報「逾時後以中斷字元救回」時，即使 return code 是 0，也要由 plugin 宣告 `unknown`；把這件事放在自己的 key 裡，core 不會讀。
 
-確定只讀取狀態、重做也沒有影響的命令，逾時可以當作普通失敗：回傳 `{"success": False}`。
+確定只讀取狀態、重做也沒有影響的命令，逾時可以當作普通失敗：回傳 `{"success": False}`。Core 會再試一次，**第二次成功，結果就是 `Pass`**（comment 是 `pass after retry`）。沒有回應本身就是要抓的問題時，把 `max_attempts` 設成 `1`（第 7 節）。
 
 ### 試一次（可執行）
 
@@ -311,7 +314,7 @@ return {"status": "failed", "reason_code": "outlet_still_on", "comment": "outlet
 ```
 
 - `status` 是 `"failed"` 或 `"unknown"`；`reason_code` 與 `comment` 必填；可以再加 `transport_result`。其他 key 或其他型別都是 `cleanup_result_invalid`，丟出例外是 `cleanup_exception`。
-- 三種情況都停止整個 run：環境狀態不明時，下一個 case 的結果不可信。
+- 三種情況都停止整個 run：環境狀態不明時，下一個 case 的結果不可信。原本通過的 case 也會變成 `Fail`／`FailEnv`。
 
 知道繼續下去沒有意義或有危險時，由 plugin 停止整個 run：
 
@@ -345,7 +348,7 @@ execution:
 
 - 一次嘗試的時間上限：`min(max_seconds, (base_seconds + per_step_seconds × step 數) × retry_multiplier ^ (次數 - 1))`。上例就是預設值，只有 `max_attempts` 不同。
 - 重試後通過，comment 會寫 `pass after retry (2/2)`；失敗則加上 `(failed after 2/2 attempts)`。
-- 不重試的情況：違反契約、結果無法確認、`abort_run=True`、清理失敗。
+- 不重試的情況：違反契約、結果無法確認、`abort_run=True`、清理失敗。其他失敗都會再試，不論 `fail()` 給哪一種類型。
 - Case 一律依序執行。`mode`、`max_concurrency`、`backoff_seconds` 沒有作用。
 - 檔案讀不出來或不是 mapping 時，整個 run 是 `error`。
 
@@ -379,7 +382,7 @@ def execute_remediation(self, case, decision, topology):
 Core 沒有通訊層。Plugin 直接呼叫工具，例如第 2 節用 `subprocess.run()`。
 
 - **板子工具的用法看該工具自己的 skill 或說明**，這裡不重複。Core 不檢查工具有沒有安裝；在 `verify_env()` 或 `verify_install()` 檢查。
-- 每次呼叫都要有時間上限，用 `step["timeout"]`。
+- 每次呼叫都要有時間上限，用 `step["timeout"]`。`subprocess.run()` 逾時只結束它直接啟動的程式；那個程式再啟動的子程式要由 plugin 結束。
 - Return code 0 不等於成功。工具若能回報「被中斷」「只收到一部分」「已接受但未確認」，一定要檢查，並照第 5 節宣告。
 - 原始 log 寫到 `case["_artifact_dir"]`。
 - 共用的工具程式放在 plugin 的 package 裡，不要從其他 plugin import。
@@ -420,7 +423,7 @@ testbed_report_keys = ("testbed.name", "testbed.variables.TOOL")
 
 ## 10. 選 case
 
-預設的 `prepare_run(case_ids)` 呼叫 `discover_cases()`，依 `--case` 篩選；不存在的名稱是錯誤，exit code 2。需要調整順序或帶資料給自己的 reporter 時才覆寫：
+預設的 `prepare_run(case_ids)` 呼叫 `discover_cases()`，依 `--case` 篩選；不存在的名稱是錯誤，exit code 2。執行順序是檔名的順序，與 `--case` 的先後無關。需要調整順序或帶資料給自己的 reporter 時才覆寫：
 
 ```python
 def prepare_run(self, case_ids):
@@ -529,9 +532,9 @@ repeat-<第一輪的 run_id>/
 
 ### 這次跑的是哪一份程式
 
-`run.json` 的 `provenance` 記下 core、plugin 與每個 case 的 hash、安裝方式與 git 狀態。`source_fixed: true` 表示來源能完全對回去；否則 `reasons` 說明原因。
+`run.json` 的 `provenance` 記下 core、plugin 與每個 case 的 hash、安裝方式與 git 狀態。`source_fixed: true` 表示來源能完全對回一個 commit，或一個安裝後沒改過的 wheel；否則 `reasons` 說明原因。Wheel 是從哪個 commit 建立的，core 看不出來；從資料夾安裝（`pip install ./my_plugin`）則一律是 `false`。
 
-**正式測試前先 commit。** 有未提交的修改時仍可執行，但記錄會寫 `modified`，結果無法對回一個版本。
+**正式測試前先 commit**，再用路徑模式、editable 安裝，或從該 commit 建立的 wheel 執行。 有未提交的修改時仍可執行，但記錄會寫 `modified`，結果無法對回一個版本。
 
 記錄看不到的東西，不要讓判定依賴它們：
 
@@ -567,9 +570,9 @@ repeat-<第一輪的 run_id>/
 | `started_at`、`finished_at` | 開始與結束時間 |
 | `status` | `ok`、`aborted`、`error`、`interrupted`。**必須在區塊以外出現一次**，否則不用這個 template：沒跑完的 run 不可以看起來像跑完了 |
 | `overall` | `PASS` 或 `FAIL` |
-| `reason` | 為什麼停止或沒有完整結果 |
+| `reason` | 為什麼結束。普通的一輪跑完是空值；重複執行跑完時是 `requested rounds done` 或 `duration reached` |
 | `not_run` | 沒有結果的 case |
-| `rounds` | 輪數，以及每種結果各幾輪 |
+| `rounds` | 輪數，以及每種結果各幾輪，例如 `3 (2 Pass, 1 FailEnv)`。一輪有多種失敗時，有 `FailTest` 就算 `FailTest` |
 | `agent_cases` | agent 接手過的 case 與結束原因 |
 
 **每列的欄位**，只能在區塊裡用：
@@ -591,7 +594,7 @@ repeat-<第一輪的 run_id>/
 
 `report_fields(row)` 回傳 mapping。Core 先以 `None` 呼叫一次（整個 run），再對每一列呼叫一次；列的值蓋過同名的 run 值。Core 只填入，不解讀。
 
-- `row` 有 `case_id`、`round`、`result`、`result_type`、`duration_seconds`、`attempts_used`、`comment`、`source`、`agent`。
+- `row` 有 `case_id`、`round`、`result`、`result_type`、`duration_seconds`、`attempts_used`、`comment`、`source`、`agent`。重複執行的總報表另外有 `run_id`，也就是那一輪的資料夾名稱。
 - `{{#failures}}` 區塊可以用只有失敗列才有的欄位。
 - 區塊裡寫錯的 `{{plugin.…}}` 要到有一列填進去時才會發現；`{{#failures}}` 的錯字在全部通過時看不出來。換 template 後，用一個會失敗的 case 試一次。
 
@@ -603,10 +606,10 @@ repeat-<第一輪的 run_id>/
 
 {{reason}}
 
-| Case | Round | Result | Type | Log |
+| Case | Round | Result | Type | Attempts |
 |---|---|---|---|---|
 {{#rows}}
-| {{case_id}} | {{round}} | {{result}} | {{result_type}} | {{plugin.log}} |
+| {{case_id}} | {{round}} | {{result}} | {{result_type}} | {{plugin.attempts}} |
 {{/rows}}
 
 {{#failures}}
@@ -625,7 +628,7 @@ repeat-<第一輪的 run_id>/
     def report_fields(self, row: dict[str, Any] | None) -> dict[str, Any]:
         if row is None:
             return {"tool": self.tool}
-        return {"log": f"artifacts/{row['case_id']}/"}
+        return {"attempts": row["attempts_used"]}
 ```
 
 <!-- run -->
@@ -638,8 +641,8 @@ cat plugins/my_plugin/reports/repeat-*/report.md
 my_plugin: PASS (ok)
 exit code: 0
 # my_plugin on sh: PASS (ok)
-| greeting | 1 | Pass | — | artifacts/greeting/ |
-| greeting | 2 | Pass | — | artifacts/greeting/ |
+| greeting | 1 | Pass | — | 1 |
+| greeting | 2 | Pass | — | 1 |
 ```
 
 ### 其他格式

@@ -32,7 +32,7 @@ testpilot ./my_plugin
 
 範本本身會以 `FailConfig` 結束，因為它還沒有操作任何目標；這是正常的起點。接著改：
 
-1. `pyproject.toml`：專案名稱、entry point；保留 `testpilot-core>=1.0,<2.0`。
+1. `pyproject.toml`：專案名稱、entry point，以及 `packages`（package 資料夾的名稱；漏改時 wheel 裡沒有程式）；保留 `testpilot-core>=1.0,<2.0`。
 2. `plugin.py`：`name` 等於 entry point 的名稱，`api_version = "2.0"`，寫 `execute_step()` 與 `evaluate()`。
 3. `cases/*.yaml`：每個檔一個 case。
 4. 每台環境不同的值放進 `testbed.yaml.example`，不要寫死。
@@ -75,7 +75,7 @@ raise OutcomeUnknown("reboot: no answer in 30 s")
 - Core 不重試、不清理，並停止整個 run（exit code 3）。
 - Return code 0 不夠：工具若說「中斷後救回」「只收到一部分」「已接受但未確認」，也要這樣宣告。Core 看不到 plugin 沒說的事。
 - 每次呼叫工具都要有時間上限，用 `step["timeout"]`；core 不會中斷超時的 step。
-- 只有確定重做也沒有影響的讀取命令，逾時才可以當作普通失敗：`{"success": False}`。
+- 只有確定重做也沒有影響的讀取命令，逾時才可以當作普通失敗：`{"success": False}`。Core 會再試一次，第二次成功就是 `Pass`；沒有回應本身就是要抓的問題時，在 `agent-config.yaml` 把 `max_attempts` 設成 `1`。
 
 ## 8. 判定條件放在 YAML
 
@@ -83,7 +83,7 @@ raise OutcomeUnknown("reboot: no answer in 30 s")
 
 ## 9. 正式測試前先 commit
 
-`run.json` 記著 core、plugin 與 case 的 hash 以及 git 狀態。沒有 commit 時仍可執行，但結果無法對回一個版本。確認 `provenance.source_fixed` 是 `true`。
+`run.json` 記著 core、plugin 與 case 的 hash 以及 git 狀態。沒有 commit 時仍可執行，但結果無法對回一個版本。確認 `provenance.source_fixed` 是 `true`；`pip install ./my_plugin` 看不出 commit，一律是 `false`。
 
 ## 10. 重複執行用 core 的選項
 
@@ -109,7 +109,7 @@ Core 沒有通訊層；plugin 直接呼叫工具。工具的指令、狀態與�
 ## 13. 完成前檢查
 
 - [ ] 至少一個 case 會通過，也試過一個一定失敗的 case：結果是 Fail，exit code 是 1。
-- [ ] 讓工具逾時一次：結果不是 Pass。
+- [ ] 讓工具只在第一次逾時：結果是你要的那一種，不是重試後意外的 Pass。
 - [ ] 拿掉一項環境條件：結果是 `FailEnv`，原因看得懂。
 - [ ] `setup_env()` 改過的東西，`teardown()` 都還原；還原失敗會回報。
 - [ ] 每個 hook 只回傳第 5 節的值，沒有型別轉換。

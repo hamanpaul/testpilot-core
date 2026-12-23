@@ -2,7 +2,7 @@
 
 {{reason}}
 
-{{rounds}}. Not run: {{not_run}}. Agent took over: {{agent_cases}}.
+Rounds: {{rounds}}. Not run: {{not_run}}. Agent took over: {{agent_cases}}.
 
 | Case | Duration | Round | Result | Type | Comment |
 |---|---|---|---|---|---|

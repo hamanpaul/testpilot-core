@@ -149,6 +149,31 @@ def test_edited_installed_file_is_listed(demo):
     assert edited["source_fixed"] is False
 
 
+@pytest.mark.parametrize("origin, install, said", [
+    ({"dir_info": {}}, "folder", ["plugin: installed from a folder, commit unknown"]),
+    ({"archive_info": {}}, "wheel", []),
+])
+def test_a_plugin_installed_from_a_folder_has_no_fixed_source(demo, origin, install, said):
+    wheel = installed(demo.package.parent, "demo/plugin.py", "demo/cases/a.yaml")
+    (demo.package.parent / "demo-0.1.0.dist-info" / "direct_url.json").write_text(json.dumps({"url": "file:///x", **origin}))
+    record = demo(distribution=wheel)
+    assert (record["plugin"]["install"], record["plugin"]["record_mismatch"]) == (install, [])
+    assert [reason for reason in record["reasons"] if reason.startswith("plugin")] == said
+
+
+def test_a_reporter_gets_the_version_that_is_installed(demo):
+    seen = []
+
+    class Reporter:
+        def build_reports(self, result):
+            seen.append(result.plugin_version)
+            return {}
+
+    wheel = installed(demo.package.parent, "demo/plugin.py", "demo/cases/a.yaml")
+    demo(lambda plugin: setattr(plugin, "create_reporter", Reporter), wheel)
+    assert seen == ["0.9.0"]
+
+
 def test_edit_during_the_run_is_reported(demo):
     def edits_itself(plugin):
         def setup_env(case, topology):
