@@ -83,8 +83,8 @@ def seccomp_filter() -> bytes:
 
 
 def memory_file(data: bytes) -> int:
-    """A nameless file. Some Python builds have no ``os.memfd_create``."""
-    with tempfile.TemporaryFile() as stream:
+    """A nameless file in RAM: it can hold a login. Some Python builds have no ``os.memfd_create``."""
+    with tempfile.TemporaryFile(dir="/dev/shm") as stream:
         stream.write(data)
         stream.seek(0)
         return os.dup(stream.fileno())

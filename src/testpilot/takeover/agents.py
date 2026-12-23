@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Iterator, Sequence
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,26 @@ _CODEX_OFF = (
     "skill_mcp_dependency_install workspace_dependencies shell_snapshot sleep_tool memories daemon_auto_start "
     "daemon_updates model_catalog_lookup request_permissions_tool"
 ).split()
+
+# An entry that names no tool removes nothing, so the init event is checked too.
+_GROK_OFF = (
+    "run_terminal_cmd,read_file,grep,list_dir,search_replace,write,hashline_read,hashline_grep,hashline_edit,todo_write,"
+    "web_search,web_fetch,Agent,task,kill_task,get_task_output,wait_tasks,send_subagent_message,lsp,monitor,workflow,"
+    "image_gen,image_edit,image_to_video,enter_plan_mode,exit_plan_mode,ask_user_question,update_goal,send_feedback,"
+    "scheduler_create,scheduler_delete,scheduler_list"
+)
+# "tools: []" and excludeDefaultComponents leave out every built-in tool.
+_AGY_AGENT = """---
+name: board
+description: Repairs the test environment
+mainAgent: true
+tools: []
+excludeDefaultComponents: true
+inheritCustomizations: false
+inheritMcp: true
+---
+Repair the test environment with the tools you are given.
+"""
 
 
 class AgentSettingsError(ValueError):
@@ -96,8 +117,11 @@ class Agent:
         if entry is None:
             parts["read_only"].append((str(credential), target))
         else:
-            login = json.loads(credential.read_text(encoding="utf-8"))
-            parts["files"] = {**parts.get("files", {}), target: json.dumps({entry: login[entry]})}
+            try:
+                login = json.loads(credential.read_text(encoding="utf-8"))[entry]
+            except KeyError:
+                raise Refused(f"no login for {entry} in ~/{settings['credential']}") from None
+            parts["files"] = {**parts.get("files", {}), target: json.dumps({entry: login})}
         return Launch(
             cli=self.cli, version=version, model=settings["model"], effort=settings["effort"],
             reports=settings["reports"], hosts=tuple(settings["hosts"]), **parts,
@@ -144,7 +168,9 @@ def _check_credential(path: Path, field: str, seconds: float) -> None:
         value = json.loads(path.read_text(encoding="utf-8"))
         for key in field.split("."):
             value = value[key]
-        if isinstance(value, str):  # a JSON web token; its expiry is in the middle part
+        if isinstance(value, str) and value[:1].isdigit():
+            value = datetime.fromisoformat(value).timestamp()
+        elif isinstance(value, str):  # a JSON web token; its expiry is in the middle part
             middle = value.split(".")[1]
             value = json.loads(base64.urlsafe_b64decode(middle + "=" * (-len(middle) % 4)))["exp"]
         ends = value / 1000 if value > 1e12 else value
@@ -286,4 +312,102 @@ def _pi(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[str,
     }
 
 
-_ADAPTERS = {"claude": _claude, "codex": _codex, "copilot": _copilot, "pi": _pi}
+def _gemini(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[str, Any]:
+    package = path.parent.parent  # <package>/bundle/gemini.js
+    node = shutil.which("node")
+    if package.name != "gemini-cli" or node is None:
+        raise Refused("the gemini-cli package folder or node was not found")
+    own = {
+        "security": {"auth": {"selectedType": "oauth-personal"}},
+        "general": {"enableAutoUpdate": False},
+        "privacy": {"usageStatisticsEnabled": False},
+        "skills": {"enabled": False},
+        "hooksConfig": {"enabled": False},
+        "tools": {"core": [f"mcp_board_{tool}" for tool in tools]},  # an allowlist, for built-in tools too
+        "mcpServers": {"board": {**_RELAY, "trust": True}},
+    }
+
+    def report(output: bytes) -> dict[str, Any]:
+        said: dict[str, Any] = {}
+        for event in _events(output):
+            if event.get("type") == "init":
+                said["reported_model"] = event["model"]
+            elif event.get("type") == "result":
+                said["usage"] = event["stats"]
+        return said
+
+    return {
+        "argv": [
+            "/opt/node", "/opt/agent/bundle/gemini.js", "--model", settings["model"], "--output-format", "stream-json",
+            "--skip-trust", "--extensions", "none", "--allowed-mcp-server-names", "board", "-p", "{goal}",
+        ],
+        "read_only": [(str(package), "/opt/agent"), _program(Path(node).resolve(), "/opt/node")],
+        "files": {f"{HOME}/.gemini/settings.json": json.dumps(own)},
+        "env": {"NODE_USE_ENV_PROXY": "1", "GEMINI_CLI_NO_RELAUNCH": "true"},
+        "report": report,
+    }
+
+
+def _grok(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[str, Any]:
+    names = [f"board__{tool}" for tool in tools]
+
+    def report(output: bytes) -> dict[str, Any]:
+        said: dict[str, Any] = {}
+        for event in _events(output):
+            if event.get("subtype") == "init":
+                said["reported_model"] = event["model"]
+                # The model reaches the plugin's tools through the first two.
+                said["other_tools"] = sorted(set(event["tools"]) - {"search_tool", "use_tool", *names})
+            elif event.get("type") == "result":
+                said["usage"] = event["modelUsage"]
+        return said
+
+    server = f"[mcp_servers.board]\ncommand = {json.dumps(_RELAY['command'])}\nargs = {json.dumps(_RELAY['args'])}\n"
+    return {
+        "argv": [
+            "/opt/agent/grok", "--model", settings["model"], "--reasoning-effort", settings["effort"],
+            "--output-format", "streaming-messages-json", "--disallowed-tools", _GROK_OFF,
+            "--disable-web-search", "--no-subagents", "--no-plan", "--permission-mode", "dontAsk",
+            "--allow", "MCPTool(board__*)", "--deny", "Read",  # use_tool can take its arguments from a file
+            "-p", "{goal}",
+        ],
+        "read_only": [_program(path, "/opt/agent/grok")],
+        "files": {f"{HOME}/.grok/config.toml": server},
+        "env": {"GROK_DISABLE_AUTOUPDATER": "1", "GROK_MEMORY": "0", "GROK_TELEMETRY_ENABLED": "0"},
+        "report": report,
+    }
+
+
+def _agy(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[str, Any]:
+    names = [f"mcp_board_{tool}" for tool in tools]
+    server = {**_RELAY, "tools": {tool: {"eager": True} for tool in tools}}  # offered directly, not on demand
+    session = {"permissions": {"allow": [f"mcp(board/{tool})" for tool in tools]}, "trustedWorkspaces": ["/work"]}
+
+    def report(output: bytes) -> dict[str, Any]:
+        said: dict[str, Any] = {}
+        for event in _events(output):
+            if event.get("event") == "init":
+                said["reported_model"] = event["init"]["model"]
+                said["other_tools"] = sorted(set(event["init"]["tools"]) - {*names})
+            elif event.get("event") == "result":
+                said["usage"] = event["result"]["usage"]
+        return said
+
+    return {
+        "argv": [
+            "/opt/agent/agy", "--model", settings["model"], "--effort", settings["effort"], "--agent", "board",
+            "--output-format", "stream-json", "--no-server", "--disable-slash-commands",
+            "--settings", json.dumps(session), "-p", "{goal}",
+        ],
+        "read_only": [_program(path, "/opt/agent/agy")],
+        "files": {
+            "/work/.agents/agents/board/agent.md": _AGY_AGENT,
+            f"{HOME}/.gemini/config/mcp_config.json": json.dumps({"mcpServers": {"board": server}}),
+        },
+        "report": report,
+    }
+
+
+_ADAPTERS = {
+    "claude": _claude, "codex": _codex, "copilot": _copilot, "pi": _pi, "gemini": _gemini, "grok": _grok, "agy": _agy,
+}

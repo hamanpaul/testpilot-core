@@ -61,6 +61,13 @@ def _line(stream: Any, seconds: float) -> bytes:
     return stream.readline() if select.select([stream], [], [], seconds)[0] else b""
 
 
+def _reason(stream: Any) -> str:
+    """The last line that a sandbox that cannot start has printed, as the end of a message."""
+    said = os.read(stream.fileno(), 65536) if select.select([stream], [], [], 0)[0] else b""
+    line = said.decode(errors="replace").strip().rpartition("\n")[2]
+    return f": {line}" if line else ""
+
+
 def run_session(request: TakeoverRequest, agent: Any, audit_file: Path, **options: Any) -> TakeoverResult:
     """Run one agent and always leave *audit_file*, also when the operator interrupts."""
     started, output = time.monotonic(), bytearray()
@@ -114,7 +121,10 @@ def _supervise(
     io.mkdir()
     # Live targets on the host: the probes must fail to reach every one of them.
     marker = secrets.token_hex(16)
-    canary = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()", marker], stdin=subprocess.PIPE)
+    canary = subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.read()", marker], stdin=subprocess.PIPE,
+        start_new_session=True,  # Ctrl-C is not for it
+    )
     cleanup.callback(canary.wait)
     cleanup.callback(canary.stdin.close)
     tcp = cleanup.enter_context(socket.create_server(("127.0.0.1", 0)))
@@ -129,11 +139,10 @@ def _supervise(
     process, status, inside = _start(launch, io, cleanup)
     server: ToolServer | None = None
     try:
-        first = _line(status, START_SECONDS)
-        if not first:
-            raise Refused("the sandbox did not start")
-        child = json.loads(first)["child-pid"]
-        inside.update(sandbox.namespaces(child))
+        try:
+            inside.update(sandbox.namespaces(json.loads(_line(status, START_SECONDS))["child-pid"]))
+        except (OSError, ValueError):  # no child, or it has already failed
+            raise Refused(f"the sandbox did not start{_reason(process.stderr)}") from None
         own = sandbox.namespaces("self")
         shared = sorted(name for name in inside if inside[name] == own[name])
         if shared:
@@ -145,11 +154,12 @@ def _supervise(
             "mounts": sandbox.expected_mounts(launch.read_only, launch.files),
             "argv": [request.goal if word == "{goal}" else word for word in launch.argv],
         }
-        process.stdin.write(json.dumps(plan).encode() + b"\n")
+        with contextlib.suppress(BrokenPipeError):  # then there is no report either
+            process.stdin.write(json.dumps(plan).encode() + b"\n")
         audit["probes"] = json.loads(_line(process.stdout, PROBE_SECONDS) or b"{}")
         failed = sorted(name for name, value in audit["probes"].items() if value is not True)
         if failed or not audit["probes"]:
-            raise Refused(f"probe not blocked: {', '.join(failed) or 'no report'}")
+            raise Refused(f"probe not blocked: {', '.join(failed) or 'no report' + _reason(process.stderr)}")
         audit["end_reason"] = "interrupted"
         server = ToolServer(str(io / "tool.sock"), request.tools, request.max_tool_calls)
         audit["tool_calls"] = server.log
