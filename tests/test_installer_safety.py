@@ -210,6 +210,7 @@ def test_without_uv_only_what_was_asked_for_is_installed(fake_home, share, tmp_p
         'core:\n  version: "1.0.0"\nplugins:\n  - name: pa\n    repo: x/pa\n    version: "2.0.0"\n', encoding="utf-8")
     result = _run_installer(fake_home, tools, {
         "TESTPILOT_MANIFEST": str(tmp_path / "m.yaml"), "PIP_NO_INDEX": "1", "PIP_FIND_LINKS": str(releases),
+        "PYTHONPATH": "",  # only what was installed counts
         "PATH": f"{share}/.venv/bin:{tools}:/usr/bin:/bin" if activated else f"{tools}:/usr/bin:/bin",
     })
     assert result.returncode == 0, result.stdout + result.stderr
