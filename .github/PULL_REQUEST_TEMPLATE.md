@@ -5,7 +5,7 @@
 ## Release Notes Impact
 
 - Type: <!-- breaking / feature / fix / docs / maintenance -->
-- Changelog: <!-- updated / not needed (explain below) -->
+- Changelog: <!-- file added in changelog.d/ / not needed (explain below) -->
 - Docs impact: <!-- README / docs/release-flow.md / AGENTS.md / none -->
 - CLI help sync: <!-- updated markers / not affected -->
 
@@ -16,7 +16,7 @@
 ## Checklist
 
 - [ ] Linked issue / problem statement is captured
-- [ ] `CHANGELOG.md` is updated for user-facing changes, or I explained why it is not needed
+- [ ] A file in `changelog.d/` describes each user-facing change, or I explained why it is not needed
 - [ ] `README.md`, `docs/release-flow.md`, and/or `AGENTS.md` are updated when operator-facing behavior changed
 - [ ] `VERSION`, `pyproject.toml`, and `src/testpilot/__init__.py` were updated if this is a release-prep PR
 - [ ] README CLI help marker blocks declared in `.project-policy.yml` were refreshed when CLI help changed

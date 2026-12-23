@@ -6,7 +6,7 @@
 
 ## Current Status
 
-1. 僅有 `TransportBase` 與 `StubTransport`。
+1. 僅有 `TransportBase` 與 `StubTransport`。 <!-- doc-drift-ignore -->
 2. 尚未有實際 serialwrap/adb/ssh/network 實作。
 
 ## Gaps

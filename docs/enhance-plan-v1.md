@@ -79,7 +79,7 @@
     - `--sheet` (default `Wifi_LLAPI`)
     - `--out` (default template path)
 
-### Script: `scripts/wifi_llapi_build_template_report.py`
+### Script: `scripts/wifi_llapi_build_template_report.py` <!-- doc-drift-ignore -->
 - Standalone builder for template + manifest generation.
 
 ### Package init
