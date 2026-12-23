@@ -286,10 +286,6 @@ class Orchestrator:
             execution_policy=execution_policy,
         )
 
-    @staticmethod
-    def _write_case_trace(path: Path, payload: dict[str, Any]) -> None:
-        ExecutionEngine.write_case_trace(path, payload)
-
     # -- public entry point ----------------------------------------------------
 
     def run(

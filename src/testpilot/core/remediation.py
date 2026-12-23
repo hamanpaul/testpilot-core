@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass, field, is_dataclass
 from typing import Any, Callable, Mapping, Sequence
 
 from testpilot.core.advisory import AdvisoryCollector, AdvisoryOutput
+from testpilot.core.cleanup_result import has_unknown_transport_outcome
 from testpilot.core.hook_policy import HookContext, HookResult
 from testpilot.core.tier2_recovery import (
     Tier2PlanValidationError,
@@ -23,6 +24,7 @@ from testpilot.core.tier2_recovery import (
     sanitize_tier2_value,
 )
 from testpilot.core.plugin_base import PluginBase
+from testpilot.core.results import OutcomeUnknown, declared_evidence
 
 log = logging.getLogger(__name__)
 
@@ -588,11 +590,17 @@ class RuntimeRemediationCoordinator:
             self._project_state(state, data)
             return HookResult(advice="tier-2 escalation ready")
 
-        decision = self._request_tier1_decision(
-            case=case,
-            snapshot=snapshot,
-            runner=ctx.runner,
-        )
+        try:
+            decision = self._request_tier1_decision(
+                case=case,
+                snapshot=snapshot,
+                runner=ctx.runner,
+            )
+        except OutcomeUnknown as exc:
+            state["pending_decision"] = None
+            data["transport_result"] = exc.transport_result
+            self._project_state(state, data)
+            return HookResult(proceed=False, advice=str(exc))
         if decision is None or not decision.approved:
             state["pending_decision"] = None
             if self.tier2_enabled:
@@ -666,6 +674,10 @@ class RuntimeRemediationCoordinator:
             }
             state["pending_decision"] = None
             data["remediation_trace_entry"] = trace_entry.to_dict()
+            if "transport_result" in execution:
+                data["transport_result"] = execution["transport_result"]
+                self._project_state(state, data)
+                return HookResult(proceed=False, advice=execution["comment"])
             if execution.get("abort_run") is True:
                 data["abort_run"] = True
                 data["abort_reason"] = execution["abort_reason"]
@@ -731,6 +743,8 @@ class RuntimeRemediationCoordinator:
                 runner=dict(runner),
                 remediation_policy=dict(self.policy),
             )
+        except OutcomeUnknown:
+            raise
         except Exception:
             log.warning(
                 "tier-1 deterministic decision failed for %s",
@@ -804,6 +818,8 @@ class RuntimeRemediationCoordinator:
                 deepcopy(decision),
                 self.topology,
             )
+        except OutcomeUnknown as exc:
+            result = {"comment": str(exc), "transport_result": exc.transport_result}
         except Exception as exc:
             log.warning(
                 "remediation execution failed for %s error_type=%s",
@@ -819,6 +835,11 @@ class RuntimeRemediationCoordinator:
                 ),
                 "actions": [],
             }
+        evidence = declared_evidence(result)
+        if has_unknown_transport_outcome(evidence):
+            why = str(_as_mapping(result).get("comment") or "")
+            comment = "command outcome unknown" + (f": {why}" if why else "")
+            return {"success": False, "comment": comment, "actions": [], "transport_result": evidence}
         if _public_case_semantics(plugin_case) != semantics_before:
             return {
                 "success": False,

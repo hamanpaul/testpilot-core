@@ -70,7 +70,10 @@ def exit_code(result: dict[str, Any]) -> int:
     """0 every selected case passed, 1 a case failed, 3 the run has no complete result."""
     if result["overall"] == "PASS":
         return 0
-    finished = result["status"] == "ok" and result["results"] and not result["unfinished_case_ids"]
+    finished = (
+        result["status"] == "ok" and result["results"] and not result["unfinished_case_ids"]
+        and "Incomplete" not in result.get("round_counts", ())
+    )
     return EXIT_FAILED if finished else EXIT_NOT_FINISHED
 
 
@@ -93,12 +96,12 @@ def run_plugin_cases(
         code = exit_code(result)
     except (CaseSelectionError, AgentSettingsError) as exc:
         raise click.UsageError(str(exc)) from exc
-    except (KeyboardInterrupt, SystemExit) as exc:
-        result, code = getattr(exc, "run_payload", {}), EXIT_INTERRUPTED
     except Exception as exc:
         result, code = getattr(exc, "run_payload", {}), EXIT_NOT_FINISHED
         log.debug("run failed", exc_info=True)
         click.echo(f"error: {type(exc).__name__}: {exc}", err=True)
+    except BaseException as exc:
+        result, code = getattr(exc, "run_payload", {}), EXIT_INTERRUPTED
     click.echo(f"{plugin_name}: {result.get('overall', 'FAIL')} ({result.get('status', 'error')})")
     for name, label in (("reason", "reason"), ("report_error", "report"), ("artifact_dir", "results")):
         if result.get(name):

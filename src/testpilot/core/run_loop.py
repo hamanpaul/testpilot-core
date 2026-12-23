@@ -30,10 +30,11 @@ __all__ = ["CaseRunRecord", "RunResult", "run"]
 
 def _new_run_directory(orchestrator: Any, plugin_name: str) -> tuple[str, Path]:
     reports = Path(orchestrator.plugins_dir) / plugin_name / "reports"
+    reports.mkdir(parents=True, exist_ok=True)
     while True:
         run_id = datetime.now().strftime("%Y%m%dT%H%M%S%f")
         try:
-            (reports / run_id).mkdir(parents=True)
+            (reports / run_id).mkdir()
         except FileExistsError:
             continue
         return run_id, reports / run_id
@@ -60,20 +61,18 @@ def bind(plugin: Any, orchestrator: Any) -> bool:
 def _apply_plugin_policy(plugin: Any, policy: dict[str, Any]) -> dict[str, Any]:
     """Core runs one case at a time; a plugin may only confirm that."""
     wanted = plugin.execution_policy({})
-    policy = dict(policy)
-    for key in ("mode", "max_concurrency"):
-        if isinstance(wanted, dict) and key in wanted and policy.get(key) != wanted[key]:
-            log.warning(
-                "%s execution %s=%s is not supported, force to %s",
-                getattr(plugin, "name", "plugin"), key, policy.get(key), wanted[key],
-            )
-            policy[key] = wanted[key]
-    return policy
+    asked = {**policy, **(wanted if isinstance(wanted, dict) else {})}
+    own = {"mode": "sequential", "max_concurrency": 1}
+    for key, value in own.items():
+        if asked.get(key, value) != value:
+            log.warning("%s execution %s=%s is not supported", getattr(plugin, "name", "plugin"), key, asked[key])
+    return {**policy, **own}
 
 
 def _check_cases(plugin: Any, cases: list[dict[str, Any]]) -> None:
     seen: dict[str, str] = {}
     for case in cases:
+        _optional(plugin, "validate_case", case)
         case_id = str(case.get("id") or "").strip()
         if not case_id:
             raise PluginContractError("a selected case has no id")
@@ -81,7 +80,6 @@ def _check_cases(plugin: Any, cases: list[dict[str, Any]]) -> None:
         if name in seen:
             raise PluginContractError(f"case ids {seen[name]!r} and {case_id!r} give the same file name")
         seen[name] = case_id
-        _optional(plugin, "validate_case", case)
 
 
 def _trace(retry: RetryResult, policy: dict[str, Any]) -> dict[str, Any]:
@@ -154,7 +152,8 @@ def run(
             bound = bind(plugin, orchestrator)
         if not bound:
             raise RunAborted("testbed_config_binding_failed")
-        prepared = plugin.prepare_run(case_ids)
+        given = plugin.prepare_run(case_ids)
+        prepared = PreparedRun(cases=list(given.cases), artifacts=dict(given.artifacts))
         cases = list(prepared.cases)
         _check_cases(plugin, cases)
         selector = orchestrator.runner_selector
@@ -196,15 +195,17 @@ def run(
     except OutcomeUnknown as exc:
         status, reason = "aborted", UNKNOWN_REASON
         log.error("runner of %s stopped: %s", plugin_name, exc)
-    except (KeyboardInterrupt, SystemExit) as exc:
-        status, reason, error = "interrupted", type(exc).__name__, exc
     except Exception as exc:
         status, reason, error = "error", _why(exc), exc
+    except BaseException as exc:
+        status, reason, error = "interrupted", type(exc).__name__, exc
+        if isinstance(exc, SystemExit):
+            exc.code = exc.code or 130  # a hook that ends with "success" must not end the caller's script so
     if context is not None and context.abort is not None and error is None:
         status, reason = "aborted", context.abort["reason"]
 
     records = context.records if context is not None else []
-    rows = [item.row() for item in records]
+    rows = context.rows if context is not None else []
     passed = status == "ok" and not reason and all(row["result"] == "Pass" for row in rows)
     record.update(
         status=status, overall="PASS" if passed else "FAIL", reason=reason, finished_at=now_iso(),
@@ -247,16 +248,16 @@ def _write_reports(
     plugin: Any, result: RunResult, record: dict[str, Any], rows: list[dict[str, Any]], *, plugin_reporter: bool
 ) -> dict[str, Any]:
     """Let the plugin's reporter write its files, or write the core report."""
-    reporter = _optional(plugin, "create_reporter") if plugin_reporter else None
-    if reporter is not None:
-        try:
+    try:
+        reporter = _optional(plugin, "create_reporter") if plugin_reporter else None
+        if reporter is not None:
             built = reporter.build_reports(result)
             return dict(built) if isinstance(built, Mapping) else {"plugin_report": built}
-        except Exception as exc:
-            log.exception("plugin reporter failed")
-            record["report_error"] = f"plugin reporter failed: {type(exc).__name__}"
+    except Exception as exc:
+        log.exception("plugin reporter failed")
+        record["report_error"] = f"plugin reporter failed: {type(exc).__name__}"
     path, problem = write_report(
-        result.artifact_dir, record, rows, template=_optional(plugin, "report_template"),
+        result.artifact_dir, record, rows, template=getattr(plugin, "report_template", None),
         fields=getattr(plugin, "report_fields", None),
         note=f"Report note. {record['report_error']}" if "report_error" in record else "",
     )

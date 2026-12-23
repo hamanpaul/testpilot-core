@@ -72,7 +72,7 @@ def _row_values(row: Mapping[str, Any]) -> dict[str, Any]:
 def _plugin_values(fields: Callable[[Any], Any] | None, row: Any) -> dict[str, Any]:
     if fields is None:
         return {}
-    given = fields(row)
+    given = fields(None if row is None else dict(row))
     if not isinstance(given, Mapping):
         raise TemplateError(f"report_fields must return a mapping, got {type(given).__name__}")
     return {f"plugin.{name}": value for name, value in given.items()}
@@ -97,7 +97,8 @@ def fill(
     fields: Callable[[Any], Any] | None = None,
 ) -> str:
     """Fill *text*. A block marker stands alone on its line and repeats the lines up to its end."""
-    if not any(match.group(1).strip() == "status" for match in _MARK.finditer(text)):
+    outside = re.sub(r"(?s)\{\{#(rows|failures)\}\}.*?\{\{/\1\}\}", "", text)
+    if not any(match.group(1).strip() == "status" for match in _MARK.finditer(outside)):
         raise TemplateError("{{status}} is not used; an unfinished run could look finished")
     base = {**_run_values(run, rows), **_plugin_values(fields, None)}
     filled = [{**base, **_row_values(row), **_plugin_values(fields, row)} for row in rows]
@@ -137,28 +138,30 @@ def write_report(
     run: Mapping[str, Any],
     rows: Sequence[Mapping[str, Any]],
     *,
-    template: Path | str | None = None,
+    template: Callable[[], Any] | None = None,
     fields: Callable[[Any], Any] | None = None,
     note: str = "",
 ) -> tuple[Path, str]:
     """Write the report and return (path, why the template was not used or "")."""
-    problem = ""
-    if template is not None:
-        source = Path(template)
-        try:
+    problem, name = "", "report_template"
+    try:
+        given = template() if template is not None else None
+        if given is not None:
+            source = Path(given)
+            name = source.name
             if source.suffix not in SUFFIXES:
                 raise TemplateError("a template must end in .md or .html")
             text = fill(source.read_text(encoding="utf-8"), run, rows, suffix=source.suffix, fields=fields)
-        except TemplateError as exc:
-            problem = f"{source.name}: {exc}"
-        except Exception as exc:
-            problem = f"{source.name}: {type(exc).__name__}"
-        else:
             path = directory / f"report{source.suffix}"
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text, encoding="utf-8", errors="backslashreplace")
             return path, ""
+    except TemplateError as exc:
+        problem = f"{name}: {exc}"
+    except Exception as exc:
+        problem = f"{name}: {type(exc).__name__}"
+    if problem:
         note = f"Template not used. {problem}"
     text = fill(DEFAULT_TEMPLATE, run, rows)
     path = directory / "report.md"
-    path.write_text(f"{text}\n{_cell(note, '.md')}\n" if note else text, encoding="utf-8")
+    path.write_text(f"{text}\n{_cell(note, '.md')}\n" if note else text, encoding="utf-8", errors="backslashreplace")
     return path, problem

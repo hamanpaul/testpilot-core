@@ -8,11 +8,6 @@ from typing import Any, Callable
 
 from testpilot.core.hook_policy import HookContext, HookResult
 
-VALID_SEVERITIES = frozenset({"info", "warning", "error", "critical"})
-VALID_CATEGORIES = frozenset(
-    {"configuration", "environment", "test_design", "firmware", "flaky"}
-)
-
 
 @dataclass(slots=True)
 class AdvisoryOutput:

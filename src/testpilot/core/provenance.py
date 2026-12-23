@@ -116,10 +116,7 @@ def changed_files(root: Path) -> list[str]:
 
 def case_digests(cases: Sequence[Mapping[str, Any]]) -> dict[str, str]:
     return {
-        str(case.get("id", "?")): _sha256(
-            json.dumps(case, sort_keys=True, ensure_ascii=False, default=repr).encode()
-        )
-        for case in cases
+        str(case.get("id", "?")): _sha256(repr(case).encode("utf-8", "backslashreplace")) for case in cases
     }
 
 
@@ -163,7 +160,10 @@ class Provenance:
 
     def finish(self) -> dict[str, Any]:
         for name, root in self._roots.items():
-            self.packages[name]["changed_during_run"] = changed_files(root)
+            try:
+                self.packages[name]["changed_during_run"] = changed_files(root)
+            except OSError as exc:
+                self.packages[name]["error"] = type(exc).__name__
         return self.to_dict()
 
     def to_dict(self) -> dict[str, Any]:

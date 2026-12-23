@@ -81,9 +81,13 @@ def _as_json(value: Any) -> str:
 
 def write_json(path: Path, payload: Any) -> None:
     """Replace *path* in one step. A value JSON cannot hold is stored as its type name."""
-    text = json.dumps(payload, ensure_ascii=False, indent=2, default=_as_json, skipkeys=True)
+    options = {"ensure_ascii": False, "indent": 2, "default": _as_json, "skipkeys": True}
+    try:
+        text = json.dumps(payload, **options)
+    except ValueError:  # a value that contains itself
+        text = json.dumps({key: repr(value) for key, value in payload.items()}, **options)
     part = path.with_name(path.name + ".part")
-    part.write_text(text + "\n", encoding="utf-8")
+    part.write_text(text + "\n", encoding="utf-8", errors="backslashreplace")
     part.replace(path)
 
 
@@ -110,6 +114,7 @@ class RunContext:
         self.artifact_dir = artifact_dir
         self.cases = cases
         self.records: list[CaseRunRecord] = []
+        self.rows: list[dict[str, Any]] = []
         self.abort: dict[str, Any] | None = None
         self._execute = execute
         self._selected = {str(case.get("id", "?")): case for case in cases}
@@ -117,6 +122,8 @@ class RunContext:
     def run_case(self, case: dict[str, Any]) -> CaseRunRecord:
         """Execute one selected case under the core contract and record its result."""
         case_id = self._admit(str(case.get("id", "?")))
+        if case != self._selected[case_id]:
+            raise PluginContractError(f"case {case_id!r} is not the selected one; run_case takes it unchanged")
         folder = self.artifact_dir / "artifacts" / sanitize_case_id(case_id)
         folder.mkdir(parents=True, exist_ok=True)
         started, clock = now_iso(), time.monotonic()
@@ -124,7 +131,7 @@ class RunContext:
             retry, trace = self._execute({**case, "_artifact_dir": str(folder)})
         finally:
             for empty in (folder, folder.parent):
-                if not any(empty.iterdir()):
+                if empty.is_dir() and not any(empty.iterdir()):
                     empty.rmdir()
         return self._keep(case, case_id, retry, trace, started, time.monotonic() - clock, "core")
 
@@ -138,7 +145,7 @@ class RunContext:
         comment: str = "",
     ) -> CaseRunRecord:
         """Record a selected case the plugin executed itself. The report says so."""
-        case_id = self._admit(case_id)
+        case_id = self._admit(str(case_id))
         strict_bool("record passed", passed)
         if passed and result_type:
             raise PluginContractError("record takes a result_type only for a failure")
@@ -146,6 +153,7 @@ class RunContext:
             raise PluginContractError(
                 f"record result_type must be one of {', '.join(RESULT_TYPES)}, got {result_type!r}"
             )
+        duration_seconds, comment = float(duration_seconds), str(comment or "")
         kind = "Pass" if passed else result_type or "FailTest"
         attempt = {"attempt": 1, "verdict": passed, "comment": comment}
         retry = RetryResult(
@@ -188,15 +196,19 @@ class RunContext:
         started: str, seconds: float, source: str,
     ) -> CaseRunRecord:
         path = self.artifact_dir / "agent_trace" / f"{sanitize_case_id(case_id)}.json"
-        path.parent.mkdir(exist_ok=True)
-        write_json(path, {"run_id": self.run_id, "plugin": self.plugin_name, "case_id": case_id, **trace})
         record = CaseRunRecord(
             case=case, retry=retry, trace_path=str(path), started_at=started, finished_at=now_iso(),
             duration_seconds=round(seconds, 3), case_id=case_id, round=self.round, source=source,
         )
-        self.records.append(record)
-        with (self.artifact_dir / RESULTS_FILE).open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps(record.row(), ensure_ascii=False) + "\n")
-        if retry.abort_run:
-            self.stop(retry.abort_reason, case_id)
+        row = record.row()
+        try:
+            path.parent.mkdir(exist_ok=True)
+            write_json(path, {"run_id": self.run_id, "plugin": self.plugin_name, "case_id": case_id, **trace})
+            with (self.artifact_dir / RESULTS_FILE).open("a", encoding="utf-8", errors="backslashreplace") as stream:
+                stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+            self.records.append(record)
+            self.rows.append(row)
+        finally:
+            if retry.abort_run:
+                self.stop(retry.abort_reason, case_id)
         return record

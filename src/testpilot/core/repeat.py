@@ -74,7 +74,8 @@ def run_rounds(
             directory = first.with_name(f"repeat-{first.name}")
             directory.mkdir()
             summary["run_id"] = directory.name
-        summary["unfinished_case_ids"] = payload.get("unfinished_case_ids", [])
+        names = [*summary["unfinished_case_ids"], *payload.get("unfinished_case_ids", [])]
+        summary["unfinished_case_ids"] = list(dict.fromkeys(names))
         if stop:
             summary.update(
                 finished_at=now_iso(), reason=stop,
@@ -82,13 +83,13 @@ def run_rounds(
                 overall="PASS" if stop in _ENDED and set(counts) == {"Pass"} else "FAIL",
             )
         if directory is not None:
-            with (directory / RESULTS_FILE).open("a", encoding="utf-8") as stream:
+            with (directory / RESULTS_FILE).open("a", encoding="utf-8", errors="backslashreplace") as stream:
                 stream.writelines(json.dumps(row, ensure_ascii=False) + "\n" for row in done)
             write_json(directory / "summary.json", summary)
     result = {**summary, "round_counts": dict(counts), "results": rows, "artifact_dir": str(directory or "")}
     if directory is not None:
         path, problem = write_report(
-            directory, summary, rows, template=getattr(plugin, "report_template", lambda: None)(),
+            directory, summary, rows, template=getattr(plugin, "report_template", None),
             fields=getattr(plugin, "report_fields", None),
         )
         result.update(report_path=str(path), **({"report_error": problem} if problem else {}))

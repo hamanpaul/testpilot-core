@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-_CASE_NUMBER_RE = re.compile(r"(?:^|-)D\d{3}(?=$|[-_])", re.IGNORECASE)
-
 
 def safe_int(value: Any, default: int) -> int:
     """Convert *value* to int, falling back to *default*."""

@@ -67,8 +67,8 @@ def declared_evidence(result: Any) -> dict[str, Any] | None:
         return None
     declared: dict[str, Any] = {}
     outcome = result.get("outcome")
-    if type(outcome) is str and _STEP_OUTCOMES.get(outcome.strip().lower()):
-        declared["outcome"] = outcome
+    if isinstance(outcome, str) and _STEP_OUTCOMES.get(outcome.strip().lower()):
+        declared["outcome"] = outcome.strip()
     if isinstance(result.get("transport_result"), Mapping):
         declared["transport_result"] = result["transport_result"]
     return declared

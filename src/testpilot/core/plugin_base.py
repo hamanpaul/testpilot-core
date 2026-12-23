@@ -6,15 +6,11 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 import inspect
 from pathlib import Path
-import re
 from typing import Any, Sequence
 
 from testpilot.core.case_utils import case_matches_requested_ids
 from testpilot.core.prepared_run import PreparedRun
 from testpilot.core.results import CaseSelectionError
-
-_ABORT_REASON_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
-_DEFAULT_PLUGIN_ABORT_REASON = "plugin_failure_abort"
 
 
 class IncompatiblePluginError(Exception):
