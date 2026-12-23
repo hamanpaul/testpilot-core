@@ -1,4 +1,8 @@
-"""Domain-neutral tier-2 environment-recovery contracts and validation."""
+"""Domain-neutral tier-2 environment-recovery contracts and validation.
+
+Deprecated as a whole: core brings no model that could write a tier-2 plan any more. A plugin
+that wants an agent to repair its environment implements ``PluginBase.request_takeover``.
+"""
 
 from __future__ import annotations
 
@@ -78,7 +82,10 @@ _FORBIDDEN_CONTROL_FIELDS = {
 
 
 class Tier2PlanValidationError(ValueError):
-    """Raised when an LLM tier-2 plan violates the control-plane contract."""
+    """Raised when an LLM tier-2 plan violates the control-plane contract.
+
+    Deprecated: implement ``PluginBase.request_takeover`` instead.
+    """
 
 
 def _normalized_key(value: Any) -> str:
@@ -137,7 +144,10 @@ def sanitize_tier2_value(value: Any, *, _depth: int = 0) -> Any:
 
 @dataclass(frozen=True, slots=True)
 class Tier2Capability:
-    """One plugin-advertised environment-only executor available to tier-2."""
+    """One plugin-advertised environment-only executor available to tier-2.
+
+    Deprecated: implement ``PluginBase.request_takeover`` instead.
+    """
 
     executor_key: str
     description: str
@@ -150,7 +160,10 @@ class Tier2Capability:
 
 @dataclass(frozen=True, slots=True)
 class Tier2RecoveryContext:
-    """Bounded, redacted plugin context used to build the one-shot prompt."""
+    """Bounded, redacted plugin context used to build the one-shot prompt.
+
+    Deprecated: implement ``PluginBase.request_takeover`` instead.
+    """
 
     diagnosis: str
     log_excerpt: tuple[str, ...]
@@ -173,7 +186,7 @@ class Tier2RecoveryContext:
 
         capabilities: list[Tier2Capability] = []
         seen_executor_keys: set[str] = set()
-        for item in list(raw_capabilities)[:_MAX_CAPABILITIES]:
+        for item in raw_capabilities:
             if not isinstance(item, Mapping):
                 raise ValueError("tier-2 capability must be a mapping")
             executor_key = str(item.get("executor_key", "") or "").strip()
@@ -279,7 +292,10 @@ class Tier2RecoveryContext:
 
 @dataclass(slots=True)
 class Tier2RecoveryAudit:
-    """Serializable audit record for one bounded tier-2 invocation."""
+    """Serializable audit record for one bounded tier-2 invocation.
+
+    Deprecated: implement ``PluginBase.request_takeover`` instead.
+    """
 
     case_id: str
     attempt_index: int
@@ -388,15 +404,7 @@ def _prompt_failure_view(
             "comment": _bounded_text(view.get("comment", ""), 400),
             "output": _bounded_text(view.get("output", ""), 600),
         }
-        evidence = view.get("evidence", [])
-        if isinstance(evidence, Sequence) and not isinstance(
-            evidence,
-            (str, bytes, bytearray),
-        ):
-            trimmed["evidence"] = [
-                _bounded_text(item, 200)
-                for item in list(evidence)[:4]
-            ]
+        trimmed["evidence"] = [_bounded_text(item, 200) for item in view.get("evidence", [])[:4]]
         return trimmed
     return view
 
@@ -415,13 +423,10 @@ def _prompt_params_schema(
         if isinstance(raw_spec, str):
             projected[name] = raw_spec
             continue
-        if not isinstance(raw_spec, Mapping):
-            projected[name] = sanitize_tier2_value(raw_spec)
-            continue
         spec: dict[str, Any] = {"type": str(raw_spec.get("type", "string"))}
         if raw_spec.get("required") is True:
             spec["required"] = True
-        if "enum" in raw_spec and isinstance(raw_spec["enum"], list):
+        if "enum" in raw_spec:
             limit = 8 if compact else len(raw_spec["enum"])
             spec["enum"] = [
                 sanitize_tier2_value(item)
@@ -679,7 +684,7 @@ def _validate_capability_schema(schema: Mapping[str, Any]) -> None:
     _validate_bounded_json_value(schema, path="tier-2 capability schema")
     for raw_name, raw_spec in schema.items():
         name = str(raw_name).strip()
-        if not name or len(name) > 100:
+        if not name:
             raise ValueError(f"invalid tier-2 capability parameter: {name!r}")
         if isinstance(raw_spec, str):
             type_name = raw_spec
@@ -823,22 +828,12 @@ def parse_tier2_plan(
         raise Tier2PlanValidationError(
             f"tier-2 response size limit exceeded ({_MAX_RAW_RESPONSE_CHARS} chars)"
         )
-    try:
-        action_budget = int(max_actions)
-    except (TypeError, ValueError) as exc:
-        raise Tier2PlanValidationError(
-            "tier-2 action budget must be positive"
-        ) from exc
-    if action_budget < 1:
+    if max_actions < 1:
         raise Tier2PlanValidationError("tier-2 action budget must be positive")
 
     normalized_schemas: dict[str, dict[str, Any]] = {}
     for raw_key, raw_schema in capability_schemas.items():
         executor_key = str(raw_key)
-        if not isinstance(raw_schema, Mapping):
-            raise Tier2PlanValidationError(
-                f"tier-2 capability schema for {executor_key!r} must be a mapping"
-            )
         try:
             _validate_capability_schema(raw_schema)
         except ValueError as exc:
@@ -864,9 +859,9 @@ def parse_tier2_plan(
     raw_actions = data.get("actions")
     if not isinstance(raw_actions, list) or not raw_actions:
         raise Tier2PlanValidationError("tier-2 plan actions must not be empty")
-    if len(raw_actions) > action_budget:
+    if len(raw_actions) > max_actions:
         raise Tier2PlanValidationError(
-            f"tier-2 plan exceeds action budget ({len(raw_actions)} > {action_budget})"
+            f"tier-2 plan exceeds action budget ({len(raw_actions)} > {max_actions})"
         )
 
     actions: list[dict[str, Any]] = []

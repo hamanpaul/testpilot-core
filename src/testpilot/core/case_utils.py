@@ -74,11 +74,5 @@ def case_matches_requested_ids(
     requested_ids: set[str],
 ) -> bool:
     """Return True if *case* id or any alias is in *requested_ids*."""
-    if not requested_ids:
-        return False
     case_ids = {str(case.get("id", "")).strip(), *case_aliases(case)}
-    case_ids.discard("")
-    if case_ids & requested_ids:
-        return True
-
-    return False
+    return bool((case_ids - {""}) & requested_ids)

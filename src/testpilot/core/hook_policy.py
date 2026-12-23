@@ -1,7 +1,7 @@
-"""Hook policy layer — lifecycle hooks for SDK/agent integration.
+"""Hook policy layer — lifecycle hooks around the attempts of a case.
 
-Defines hook points in the execution lifecycle where external agents
-(Copilot SDK, custom runners) can intercept, observe, or modify behavior.
+Defines hook points in the execution lifecycle where core's own handlers
+(advisory, remediation) can observe a case or stop it.
 
 Hook points:
 - ``pre_case``   — before any attempt starts for a case
@@ -41,7 +41,6 @@ class HookResult:
     """Value returned from a hook; controls execution flow."""
 
     proceed: bool = True
-    modified_data: dict[str, Any] | None = None
     advice: str = ""
 
 
