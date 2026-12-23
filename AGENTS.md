@@ -87,165 +87,72 @@ review 變更時，除了 R-22 抓得到的懸空引用，另留意**語意陳�
 
 policy_version: 1.0.17
 
-## Scope
+這個 repository 是 `testpilot-core`：執行 plugin 測試的通用 core，以及 plugin SDK。系統怎麼分工見 `docs/spec.md`；怎麼寫 plugin 見 `skills/testpilot-plugin-authoring/SKILL.md` 與 `docs/plugin-dev-guide.md`。
 
-本檔定義本專案在開發/維護時的固定規範，重點是：
+## 不可違反的界線
 
-1. 文件與進度一致性
-2. `docs/todos.md` 治理規則
-3. plugin 級 agent/model 配置慣例
+1. Core、wheel、template 與 skill 不含任何板子、通訊方式、韌體、頻段、產品或特定 plugin 的名稱與規則；`tests/test_core_neutrality.py` 會檢查。需要那些知識的程式放在 plugin。
+2. 判定只來自 plugin 的 `evaluate()` 與 `verify_env()`。Core 與 agent 都不改判定。
+3. 結果無法確認的命令不是成功：不重送、不重試、不 teardown，並停止整個 run。
+4. 執行期相依只有 `click` 與 `pyyaml`；`scripts/check_installed_size.py` 會檢查相依與大小。
+5. Plugin 只能用 `testpilot.api` 的名稱。改動那裡的名稱、hook 或 case 檔的意義，要更新 `API_VERSION`、開發指南與遷移指南。
 
 ## Project Structure
 
 ```text
-src/testpilot/
-  core/       # orchestrator, plugin_base, plugin_loader, testbed_config
-  reporting/  # wifi_llapi_excel and related report helpers
-  transport/  # transport abstractions
-  env/        # env modules (roadmap)
-  schema/     # YAML case schema validation
-plugins/      # each plugin in its own directory; ships testbed.yaml.example
-configs/      # operator-local effective testbed.yaml (auto-staged by CLI; git-ignored)
-docs/         # plan, todos, phase docs
-scripts/      # utility scripts (gen_cases, build_template_report)
-skills/       # repository agent skills, including testpilot-normal-test
+src/testpilot/  api（公開 SDK）、core、reporting、schema、takeover、install、cli.py
+plugins/_template/              給 plugin 作者複製的範本，隨 wheel 發佈
+examples/sample_echo/           不需要硬體的完整 plugin 與 core_check
+skills/testpilot-plugin-authoring/   給 agent 的 skill，隨 wheel 發佈
+docs/                           開發指南與遷移指南也隨 wheel 發佈
+openspec/                       需求與進行中的 change
+scripts/                        安裝、離線包、版本與大小檢查
 ```
-
-## Case Discovery Convention
-
-1. `plugins/wifi_llapi/cases/` 中，官方 discoverable cases 以 workbook row-indexed `D###` YAML 為主。
-2. 檔名 stem 以 `_` 開頭的 YAML 視為 explicit fixtures / legacy compatibility artifacts；`load_cases_dir()` 會排除這類檔案，不得計入 discoverable case inventory。
-3. 若需保留 legacy YAML 供 schema / backward-compat 測試，優先使用 underscore-prefixed fixture 命名，不要沿用會被誤認成正式 case 的 `D###` 命名。
-4. `wifi_llapi` discoverable case 已移除 `results_reference` 與 `source.baseline` / `source.report` / `source.sheet`；runtime 報表值只反映實際 verdict 與 `bands` 投影，不再接受 workbook oracle metadata 回寫。
 
 ## Commands
 
 ```bash
-uv pip install -e ".[dev]"
-# configs/testbed.yaml is auto-staged from plugins/<plugin>/testbed.yaml.example
-# whenever a plugin-aware command runs; no manual cp needed.
+uv sync --extra dev --locked
+.venv/bin/python -m pytest -q tests examples/sample_echo/tests
+openspec validate --all
 testpilot --version
 testpilot list-plugins
-testpilot list-cases wifi_llapi
-python -m testpilot.cli wifi-llapi baseline-qualify --repeat-count 5 --soak-minutes 15
-testpilot wifi_llapi
-python -m testpilot.cli wifi-llapi build-template-report --source-xlsx <path>
-uv run pytest -q
+testpilot run <plugin> --case <case-id>
+testpilot wifi_llapi          # plugin 自己註冊的指令；這個 plugin 在另一個 repository
+testpilot examples/sample_echo/core_check   # 路徑模式；驅動另一個真實的 core 程序
 ```
 
-Wifi_llapi reporting guidance:
+測試不得連接真實裝置、呼叫真實的 agent CLI，或更動使用者自己的安裝。
 
-3. `testpilot wifi-llapi build-template-report --source-xlsx <path>` is a build/audit path. `testpilot wifi_llapi` must not depend on raw source workbooks.
-4. `wifi_llapi` runtime alignment treats `(source.object, source.api)` as the canonical lookup key into the checked-in template workbook; `D###`, `source.row`, and matching `id` fragments are derived metadata and may be auto-corrected **in memory** during `testpilot wifi_llapi`.
-5. If one `(source.object, source.api)` pair maps to multiple template rows, runtime alignment must block that family instead of guessing a row; follow-up cleanup uses the surfaced candidate template rows.
-6. `testpilot wifi_llapi` MUST NOT rename case files or rewrite `source.row` / `id` during the normal run path. Runtime drift is surfaced in reports/artifacts only; persistent case-file alignment belongs to audit/apply workflows.
-7. Runtime artifact bundles and JSON `alignment_summary.blocked_details` must expose blocked ambiguous families with their candidate template rows so maintainers can reconcile template duplicates offline.
-8. Alignment and audit are separate responsibilities: runtime alignment is read-only and only projects metadata drift into run artifacts/reports; audit mode remains the place to change `name`, `steps`, `pass_criteria`, `source.object`, `source.api`, or `aliases`.
+## 修改時
 
-## Local Artifact Version Control Policy
+1. Python 3.11 以上，型別標註優先；只做必要的改動，不順手重構。
+2. 新功能與修正先有會失敗的測試。Core 保持每一行、每一個分支都有測試。
+3. 使用者看得到的改動，在 `changelog.d/` 加一個檔；不直接改 `CHANGELOG.md` 的日期段落。
+4. 改 CLI 說明後，用 `scripts/policy_cli_help.sh` 的輸出更新 README 的兩個說明區塊。
+5. 指南裡標成可執行的區塊由 `tests/test_guidance.py` 執行；改了行為就一起改指南。
+6. 這四份 agent 檔的內容必須逐位元組相同。
 
-1. repo root workbook inputs (`/*.xlsx`, `/*.xls`, `/*.xlsm`) and compare outputs (`compare-*.md`, `compare-*.json`) are local-only artifacts; do not commit them.
-2. one-off campaign notes such as `*-full-run-static.md` and root-level STA experiment scratch notes are local-only unless explicitly promoted into `docs/`.
-3. reusable report assets that stay versioned belong under `plugins/wifi_llapi/reports/templates/`; runtime output bundles under `plugins/wifi_llapi/reports/<artifact_name>/` remain untracked.
+## 版本與發佈
 
-## Versioning and Release Policy
+1. 版本在 `VERSION`，`src/testpilot/__init__.py` 要一致，tag 是 `vX.Y.Z`。`testpilot.api.API_VERSION` 是另一個號碼。
+2. 只對已合併到 `main` 的 commit 打 tag；tag 觸發建置與發佈。步驟見 `docs/release-flow.md`。
+3. Plugin 必須宣告 `api_version = "<major>.<minor>"`；major 不同，或 plugin 要求的 minor 比 core 新，都以 `IncompatiblePluginError` 拒絕。
 
-1. Repository release tags use Semantic Versioning in the form `vX.Y.Z`; the managed baseline for this workflow starts at `v0.2.0`.
-2. Canonical project version lives in `VERSION`; `pyproject.toml` and `src/testpilot/__init__.py` are packaging/runtime mirrors and must stay identical.
-3. User-facing pull requests should update `CHANGELOG.md` under `Unreleased`, or explicitly record why no changelog entry is needed.
-4. Release preparation happens in a dedicated `release/vX.Y.Z` PR that updates version metadata, finalizes `CHANGELOG.md`, and syncs `README.md`, `docs/release-flow.md`, `.project-policy.yml`, and this `AGENTS.md` when process guidance changes.
-5. Only tag merged `main` commits; release tags must be `vX.Y.Z` and match the in-repo version. Tag push is responsible for publishing the GitHub Release.
-6. Prefer GitHub-native controls first: PR template checklist, Actions CI, and tag-triggered Releases. Add extra local rules only where GitHub cannot enforce behavior directly.
-7. Current publication scope is GitHub tag + GitHub Release notes only; do not assume wheel / sdist / binary assets are produced. Installation guidance should point to tagged-source installs until package publication is added.
+## Todo 與規劃文件
 
-## Todo Governance（嚴格）
+1. `docs/todos.md` 是待辦看板。非 Plan Mode 不增減項次、不調整 ID，只更新狀態與必要註記。
+2. 進行中的設計寫在 `openspec/changes/`；`docs/plan.md` 只指向它。
+3. `docs/superpowers/**`、`docs/phases/**` 與 `openspec/changes/archive/**` 是歷史紀錄，不改寫。
 
-1. `docs/todos.md` 是唯一待辦看板。
-2. 非 Plan Mode：不得增減項次、不得調整 ID。
-3. 非 Plan Mode：只允許更新狀態與必要註記。
-4. Plan Mode：才可新增/刪除/重排項次。
+## Agent 修復環境
 
-## Documentation Sync Rule
+1. Agent 接手（`request_takeover()`）預設關閉，由操作者在自己的 `agents.yaml` 啟用。只在最後一次嘗試的環境失敗後執行，一律在沙箱內，只能用 plugin 提供的工具；之後 core 一定重新執行 `verify_env()`。
+2. 兩次嘗試之間的固定修復（tier-1）由 plugin 提供動作，不得改 case 內容、step 命令或通過標準。
+3. 舊的 one-shot 計畫已棄用，core 不會呼叫；tier-2 必須由 plugin 明確 opt-in，`agent-config.yaml` 裡的 remediation tier-2 trigger 與 budgets 只為相容而讀取。不要在上面加功能。
+4. Agent 介入過的 case 都要看得出來：接手寫在結果的 `agent` 欄位與 `agent_takeover/`，舊路徑標記 `agent_recovered`。
+5. 憑證、金鑰與登入檔不得進入版本控制、記錄或報表。
 
-當更新規劃或進度時，必須同步檢查以下文件一致性：
+## 本機檔案
 
-1. `docs/plan.md`
-2. `docs/todos.md`
-3. `README.md`
-4. 本檔 `AGENTS.md`
-
-## Audit Report Format Policy
-
-1. `wifi_llapi` 的人工校正 audit report 必須使用 collapsible markdown sections。
-2. 一旦某批 case 被判定為「已 live 對齊」，report 中必須新增或更新 `Per-case 摘要表（zh-tw）` 區塊。
-3. `Per-case 摘要表（zh-tw）` 至少要包含：
-   - case id
-   - workbook row
-   - API 名稱
-   - verdict
-   - DUT log interval
-   - STA log interval
-4. 每個已對齊 case 都必須附上 markdown fenced code blocks，分別記錄：
-   - STA 指令
-   - DUT 指令
-   - 判定 pass 的 log 摘錄 / log 區間
-5. 不可只寫 prose summary 而省略指令與 log block；有標記 aligned 的 case，command/log evidence 是必填。
-6. 若同一批 case 共用 STA baseline，可重複列出，或在每個 case 內明確引用同一組 baseline 指令，但不可省略。
-7. 若已知 log 行號區間，沿用 `Lxxx-Lyyy` 表示法，避免後續批次漂移成不同風格。
-8. `wifi_llapi` aligned YAML 的 workbook row reference 只保留在 `source.row`；舊的 `wifi-llapi-rXXX-*` alias 視為 stale metadata，live 對齊時應移除，不再作為 row 來源。
-
-## Calibration Continuation Policy / Default Lab Baseline Policy
-
-此兩節屬 `wifi_llapi` plugin 的操作規範（逐案校正流程、實驗室 baseline SSID 與
-image-specific workaround），於 core/plugin 拆分後由 plugin repo 自行維護，core
-不再保留副本；相關內容見 `wifi_llapi` 的 agent convention 檔。
-
-## Plugin Agent Config Policy
-
-1. plugin 若需宣告 agent/model policy，使用 `plugins/<plugin>/agent-config.yaml`。
-2. `wifi_llapi` 第三次重構目標優先序固定為：
-   - Priority 1: `copilot + gpt-5.4 + high`
-   - Priority 2: `copilot + sonnet-4.6 + high`
-   - Priority 3: `copilot + gpt-5-mini + high`
-3. 不再以 `codex CLI` 為相容目標，不為舊 runner policy 增加 workaround code。
-4. 第一優先不可用時允許自動降級，且需留 `selection trace`。
-5. `wifi_llapi` 執行策略以 case-level 為主（每個 test case 各自呼叫 agent）。
-6. `wifi_llapi` 排程策略預設為 `sequential`（`max_concurrency=1`）。
-7. case 失敗策略為 `retry_then_fail_and_continue`，且 timeout 需隨 retry attempt 調整。
-8. tier-1 live remediation 維持 plugin-owned deterministic safe-environment allowlist；`wifi_llapi` 現有 action 為 `serial_session_recover`、`sta_band_reconnect`、`sta_band_rebaseline`、`dut_band_rebaseline`、`case_env_reverify`、受控 `dut_reboot`、受控 `dut_firstboot`。
-9. tier-2 必須由 plugin 明確 opt-in；tier-1 連續失敗達門檻後，core 才可在 `on_retry` 以 one-shot planner 從 plugin-advertised environment capability catalog 選 action，並強制 schema、action/invocation/timeout/attempt budget。
-10. tier-1 / tier-2 都只能發生在 retry attempts 之間；不得 mid-step takeover，也不得修改 YAML semantics、step 指令、pass criteria 或 xlsx final verdict。
-11. tier-2 one-shot 不取得 runtime tools；plugin 只執行通過 catalog/schema 的 env plan，之後由 core 強制 deterministic `verify_env`。SDK/provider/plan/執行/gate 任一失敗皆 fail-closed 並保留 audit。
-12. 任何 tier-2 agent 介入都必須標記 `agent_recovered` 並輸出 bounded/redacted audit；成功修法只能由人工作業反哺 tier-1，不得自動改規則。
-
-## Plugin API Contract Policy
-
-1. `testpilot.api.API_VERSION` 是 plugin SDK 契約版本，採 `major.minor`，且獨立於 `VERSION` / package release 版本。
-2. plugin class 必須顯式宣告 `api_version = "<major>.<minor>"`；`PluginBase.api_version = None` 代表未宣告，載入時必須報錯。
-3. `PluginLoader.load()` 的相容條件固定為 `plugin.major == API.major` 且 `API.minor >= plugin.minor`。
-4. 未宣告、格式錯誤、major 不同或 SDK minor 太舊時，必須 raise `IncompatiblePluginError`，並由 `testpilot.api` re-export 供 host/CLI 捕捉。
-
-## Azure OpenAI BYOK Policy
-
-1. TestPilot core不提供互動式 Azure enable flag；`COPILOT_PROVIDER_API_KEY`存在且 endpoint/deployment完整時自動啟用，沒有 key時使用 deterministic/no-agent mode。
-2. TestPilot core只建立 Azure provider；不得 fallback到 GitHub OAuth、GitHub-hosted model或其他 provider。
-3. 必要環境變數：`COPILOT_PROVIDER_BASE_URL=<endpoint>`、`COPILOT_PROVIDER_API_KEY=<key>`、`COPILOT_MODEL=<deployment-name>`、`COPILOT_PROVIDER_AZURE_API_VERSION=<version>`（預設 `2024-10-21`）。
-4. `COPILOT_PROVIDER_TYPE`不作為 enable switch；`agent-config.yaml`只保存執行策略（包含 remediation tier-2 trigger 與 budgets），不保存 secrets。
-5. API key與 endpoint不得提交版本控制或寫入 trace/report；secrets只透過環境或 secret store注入。
-6. Core-owned agent calls必須 tool-denied；plugin未明確opt in tier-2 capability/executor時，agent recovery固定為unsupported/0。
-
-## Code Style
-
-1. Python 3.11+，型別標註優先。
-2. 維持最小必要變更，避免無關重構。
-3. plugin 需繼承 `PluginBase` 並匯出 `Plugin` 類別。
-
-## Audit Mode Governance
-
-1. Audit work 全程透過 `testpilot audit ...` 執行；不得直接編輯 `plugins/<plugin>/cases/D*.yaml` 而繞過 `verify-edit`
-2. 每個 audit run 必須有 RID，evidence 與 buckets 落在 gitignored `audit/runs/<RID>/`
-3. YAML 修改只允許動 `steps[*].command`、`steps[*].capture`、`verification_command`、`pass_criteria[*]`
-4. pre-commit hook `audit-yaml-provenance` 強制 case YAML 變動必須對應某個 `verify_edit_log.jsonl`；繞行需用 commit message `[audit-bypass: <reason>]`
-5. Pass 3 由主 agent 負責 evidence 收斂；fleet sub-agents 只做 read-only source survey
-6. `block` 不是 final state；下次 audit run 對同 case 仍可重新評估
-7. doctrine 與操作流程以 `docs/audit-guide.md` 為準
+`plugins/*/reports/`、`configs/testbed.yaml`、試算表與比對輸出只留在本機，不 commit。

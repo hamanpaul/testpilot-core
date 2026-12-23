@@ -2,7 +2,7 @@
 
 ## Purpose
 
-定義 core 擁有的預設 test-case run 迴圈契約：plugin 僅以 hooks 接入（不得自帶整-run 迴圈），run 路徑對 case YAML 唯讀，core agent 階段（planning／tier-2／analysis）在迴圈中的排序與邊界，以及 core artifacts 與 plugin reporter 的先後關係。
+定義 core 執行 test case 的迴圈契約：plugin 以 hook 接入，執行不修改 case 檔，hook 回傳值與結果無法確認時的處理。
 
 ## Requirements
 

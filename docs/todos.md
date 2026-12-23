@@ -37,9 +37,9 @@
 | ID | 項目 | 狀態 | 註記 |
 |---|---|---|---|
 | P1-01 | serial-wrap transport | done | 已完成 serialwrap transport，實機全量 run 驗證 |
-| P1-02 | adb transport | done | `src/testpilot/transport/adb.py` |
-| P1-03 | ssh transport | done | `src/testpilot/transport/ssh.py` |
-| P1-04 | network utils（ping/arping/iperf） | done | `src/testpilot/transport/network.py` |
+| P1-02 | adb transport | done | `src/testpilot/transport/adb.py` <!-- doc-drift-ignore --> |
+| P1-03 | ssh transport | done | `src/testpilot/transport/ssh.py` <!-- doc-drift-ignore --> |
+| P1-04 | network utils（ping/arping/iperf） | done | `src/testpilot/transport/network.py` <!-- doc-drift-ignore --> |
 
 ## Phase 2：Environment Management
 

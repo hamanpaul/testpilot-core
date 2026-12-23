@@ -1,7 +1,7 @@
 # plugin-sdk-public-api Specification
 
 ## Purpose
-定義 `testpilot.api` 作為 plugin 的唯一公開契約表面:規範哪些符號對 plugin 承諾穩定、plugin MUST 透過 `testpilot.api`(而非直接 reach 進 core/schema/reporting/transport 內部)取用,並以 boundary 守門測試強制此界線。未經 `testpilot.api` 匯出之符號即為 core 私有,不對 plugin 承諾。此為 Plugin SDK 工程(P1–P4)的公開層基礎。
+定義 `testpilot.api` 作為 plugin 的唯一公開契約表面:規範哪些符號對 plugin 承諾穩定、plugin MUST 透過 `testpilot.api`取用。未經 `testpilot.api` 匯出之符號即為 core 私有,不對 plugin 承諾。
 
 ## Requirements
 ### Requirement: testpilot.api 為 plugin 的唯一公開契約表面

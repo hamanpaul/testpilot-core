@@ -97,7 +97,7 @@ plugins/wifi_llapi/tests/           ← wifi_llapi plugin 專屬測試
 
 | ID | 檔案 | 目標 | Oracle | Harness |
 |---|---|---|---|---|
-| E08 | `test_transport_lifecycle.py` | connect/disconnect 狀態正確 | `is_connected` property | `StubTransport` |
+| E08 | `test_transport_lifecycle.py` | connect/disconnect 狀態正確 | `is_connected` property | `StubTransport` <!-- doc-drift-ignore --> |
 | E09 | `test_report_uniqueness.py` | Report filename 含唯一 run_id | 字串包含斷言 | direct function call |
 
 ### Phase 4: Documentation Drift
