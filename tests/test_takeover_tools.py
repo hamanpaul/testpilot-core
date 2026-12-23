@@ -117,7 +117,9 @@ def test_a_broken_tool_names_only_the_type_of_the_error(serve):
 
 
 class LinkLost(RuntimeError):
-    transport_result = {"outcome": "unknown"}
+    def __init__(self, text):
+        super().__init__(text)
+        self.transport_result = {"outcome": "unknown"}
 
 
 @pytest.mark.parametrize("error, unknown", [

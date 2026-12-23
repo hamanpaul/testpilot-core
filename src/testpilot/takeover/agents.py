@@ -33,11 +33,11 @@ _CODEX_OFF = (
 
 # An entry that names no tool removes nothing, so the init event is checked too.
 _GROK_OFF = (
-    "run_terminal_cmd read_file grep list_dir search_replace write hashline_read hashline_grep hashline_edit todo_write "
-    "web_search web_fetch Agent task kill_task get_task_output wait_tasks send_subagent_message lsp monitor workflow "
-    "image_gen image_edit image_to_video enter_plan_mode exit_plan_mode ask_user_question update_goal send_feedback "
-    "scheduler_create scheduler_delete scheduler_list"
-).split()
+    "run_terminal_cmd,read_file,grep,list_dir,search_replace,write,hashline_read,hashline_grep,hashline_edit,todo_write,"
+    "web_search,web_fetch,Agent,task,kill_task,get_task_output,wait_tasks,send_subagent_message,lsp,monitor,workflow,"
+    "image_gen,image_edit,image_to_video,enter_plan_mode,exit_plan_mode,ask_user_question,update_goal,send_feedback,"
+    "scheduler_create,scheduler_delete,scheduler_list"
+)
 # "tools: []" and excludeDefaultComponents leave out every built-in tool.
 _AGY_AGENT = """---
 name: board
@@ -349,13 +349,15 @@ def _gemini(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[
 
 
 def _grok(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[str, Any]:
+    names = [f"board__{tool}" for tool in tools]
+
     def report(output: bytes) -> dict[str, Any]:
         said: dict[str, Any] = {}
         for event in _events(output):
             if event.get("subtype") == "init":
                 said["reported_model"] = event["model"]
-                # The model reaches the plugin's tools through these two.
-                said["other_tools"] = sorted(set(event["tools"]) - {"search_tool", "use_tool"})
+                # The model reaches the plugin's tools through the first two.
+                said["other_tools"] = sorted(set(event["tools"]) - {"search_tool", "use_tool", *names})
             elif event.get("type") == "result":
                 said["usage"] = event["modelUsage"]
         return said
@@ -364,7 +366,7 @@ def _grok(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[st
     return {
         "argv": [
             "/opt/agent/grok", "--model", settings["model"], "--reasoning-effort", settings["effort"],
-            "--output-format", "streaming-messages-json", "--disallowed-tools", ",".join(_GROK_OFF),
+            "--output-format", "streaming-messages-json", "--disallowed-tools", _GROK_OFF,
             "--disable-web-search", "--no-subagents", "--no-plan", "--permission-mode", "dontAsk",
             "--allow", "MCPTool(board__*)", "--deny", "Read",  # use_tool can take its arguments from a file
             "-p", "{goal}",

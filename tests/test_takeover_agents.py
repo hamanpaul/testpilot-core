@@ -19,7 +19,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-from testpilot.takeover import AgentTool, StopTakeover, TakeoverRequest, TakeoverResult, agents, run_session
+from testpilot.takeover import (
+    AgentTool,
+    StopTakeover,
+    TakeoverRequest,
+    TakeoverResult,
+    agents,
+    run_session,
+)
 from testpilot.takeover.agents import Agent, AgentSettingsError, enabled_agent
 from testpilot.takeover.sandbox import HOME, Refused
 from tests.fixtures import fake_agent
@@ -111,7 +118,7 @@ def test_no_shipped_cli_is_qualified():
     """Only the operator's own agent-check can say that a version is good."""
     shipped = yaml.safe_load(agents.SHIPPED.read_text())
     assert tuple(shipped) == CLIS
-    assert {name: entry["qualified"] for name, entry in shipped.items()} == dict.fromkeys(CLIS, [])
+    assert [entry["qualified"] for entry in shipped.values()] == [[]] * len(CLIS)
 
 
 # --- the checks before a start ---
@@ -149,7 +156,7 @@ def test_the_line_that_agent_check_prints_qualifies_a_cli_without_effort(home):
     link(home / "bin/gemini", home / "lib/gemini-cli/bundle/gemini.js")
     write(home / ".gemini/oauth_creds.json", {"expiry_date": in_ms(3600)})
     first = Agent("gemini").launch(["fix"], 60, qualified_only=False)
-    printed = " ".join([first.version, first.model, first.effort])  # as cli.agent_check does
+    printed = f"{first.version} {first.model} {first.effort}"  # as cli.agent_check does
     assert Agent("gemini", {"gemini": {"qualified": [printed]}}).launch(["fix"], 60).version == "0.42.0"
 
 
@@ -328,7 +335,7 @@ AGY = {"event": "init", "init": {"model": "gemini-4-neon", "tools": ["mcp_board_
      {"reported_model": "claude-fable-5-2", "reported_effort": "high", "usage": {"in": 1}}),
     ("gemini", [{"type": "init", "model": "gemini-3.1-pro-preview"}, {"type": "x"}, {"type": "result", "stats": {"in": 1}}],
      {"reported_model": "gemini-3.1-pro-preview", "usage": {"in": 1}}),
-    ("grok", [{"subtype": "init", "model": "grok-4.7", "tools": ["search_tool", "use_tool", "bash"]}, {"type": "x"}, {"type": "result", "modelUsage": 1}],
+    ("grok", [{"subtype": "init", "model": "grok-4.7", "tools": ["search_tool", "use_tool", "board__look", "bash"]}, {"type": "x"}, {"type": "result", "modelUsage": 1}],
      {"reported_model": "grok-4.7", "other_tools": ["bash"], "usage": 1}),
     ("agy", [AGY, {"event": "x"}, {"event": "result", "result": {"usage": {"in": 1}}}],
      {"reported_model": "gemini-4-neon", "other_tools": [], "usage": {"in": 1}}),

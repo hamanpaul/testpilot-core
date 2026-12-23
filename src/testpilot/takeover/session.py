@@ -139,11 +139,10 @@ def _supervise(
     process, status, inside = _start(launch, io, cleanup)
     server: ToolServer | None = None
     try:
-        first = _line(status, START_SECONDS)
-        if not first:
-            raise Refused(f"the sandbox did not start{_reason(process.stderr)}")
-        child = json.loads(first)["child-pid"]
-        inside.update(sandbox.namespaces(child))
+        try:
+            inside.update(sandbox.namespaces(json.loads(_line(status, START_SECONDS))["child-pid"]))
+        except (OSError, ValueError):  # no child, or it has already failed
+            raise Refused(f"the sandbox did not start{_reason(process.stderr)}") from None
         own = sandbox.namespaces("self")
         shared = sorted(name for name in inside if inside[name] == own[name])
         if shared:
@@ -155,7 +154,8 @@ def _supervise(
             "mounts": sandbox.expected_mounts(launch.read_only, launch.files),
             "argv": [request.goal if word == "{goal}" else word for word in launch.argv],
         }
-        process.stdin.write(json.dumps(plan).encode() + b"\n")
+        with contextlib.suppress(BrokenPipeError):  # then there is no report either
+            process.stdin.write(json.dumps(plan).encode() + b"\n")
         audit["probes"] = json.loads(_line(process.stdout, PROBE_SECONDS) or b"{}")
         failed = sorted(name for name, value in audit["probes"].items() if value is not True)
         if failed or not audit["probes"]:

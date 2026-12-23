@@ -9,6 +9,7 @@ import os
 import platform
 import signal
 import socket
+import sys
 import tempfile
 
 import pytest
@@ -152,6 +153,20 @@ def test_the_reason_of_bwrap_is_in_the_message(bwrap, tmp_path, monkeypatch, pla
 def test_a_sandbox_that_cannot_be_set_up_says_why(bwrap, tmp_path, plant):
     plant(add("--ro-bind", "/no/such/file", "/opt/x"))
     assert refusal(tmp_path) == "probe not blocked: no report: bwrap: Can't find source path /no/such/file: No such file or directory"
+
+
+@pytest.mark.parametrize("child, stage", [(999_999_999, "the sandbox did not start"), (1, "probe not blocked: no report")])
+def test_a_child_of_bwrap_that_fails_at_once_does_not_hide_the_reason(tmp_path, monkeypatch, child, stage):
+    """Where user namespaces are restricted, bwrap names its child first and then fails in it."""
+    program = """import os, sys
+os.close(0)
+print("bwrap: setting up uid map: Permission denied", file=sys.stderr, flush=True)
+os.write(int(sys.argv[1]), sys.argv[2].encode())"""
+    argv = [sys.executable, "-c", program]
+    monkeypatch.setattr(sandbox, "build_argv", lambda _launch, _io, status, _fds: [*argv, str(status), f'{{"child-pid": {child}}}\n'])
+    real = sandbox.namespaces
+    monkeypatch.setattr(sandbox, "namespaces", lambda pid: {"pid": -1} if pid == 1 else {"pid": real(pid)["pid"]})
+    assert refusal(tmp_path) == f"{stage}: bwrap: setting up uid map: Permission denied"
 
 
 def seen_inside(tmp_path, facts, **request):
