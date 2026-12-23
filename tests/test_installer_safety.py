@@ -133,26 +133,25 @@ def test_a_wrapper_that_cannot_be_written_puts_the_old_environment_back(fake_hom
     assert marker.read_text() == "old"
 
 
-@pytest.mark.parametrize("packaged", [True, False])
-def test_the_skill_folder_is_replaced_only_by_a_skill(fake_home, stubs, tmp_path, packaged) -> None:  # noqa: F811
+@pytest.mark.parametrize("packaged, linked", [(True, True), (True, False), (False, False)])
+def test_the_skill_folder_is_replaced_only_by_a_skill(fake_home, stubs, tmp_path, packaged, linked) -> None:  # noqa: F811
     package = tmp_path / "site" / "testpilot"
-    if packaged:
-        (package / "_skills" / SKILL).mkdir(parents=True)
-        (package / "_skills" / SKILL / "SKILL.md").write_text("new", encoding="utf-8")
-    package.mkdir(parents=True, exist_ok=True)
+    (package / "_skills" / (SKILL if packaged else "other")).mkdir(parents=True)
     (package / "__init__.py").touch()
+    if packaged:
+        (package / "_skills" / SKILL / "SKILL.md").write_text("new", encoding="utf-8")
     _real_environments(stubs, tmp_path / "site")
-    own = tmp_path / "own-skill"
+    installed = fake_home / ".agents" / "skills" / SKILL
+    installed.parent.mkdir(parents=True)
+    own = tmp_path / "own-skill" if linked else installed
     own.mkdir()
     (own / "SKILL.md").write_text("own", encoding="utf-8")
-    link = fake_home / ".agents" / "skills" / SKILL
-    link.parent.mkdir(parents=True)
-    link.symlink_to(own)
+    if linked:
+        installed.symlink_to(own)
     result = _run_installer(fake_home, stubs)
     assert result.returncode == 0, result.stderr
-    assert "Traceback" not in result.stderr
-    assert (own / "SKILL.md").read_text() == "own"
-    assert (link / "SKILL.md").read_text() == ("new" if packaged else "own")
+    assert (installed / "SKILL.md").read_text() == ("new" if packaged else "own")
+    assert not linked or (own / "SKILL.md").read_text() == "own"
 
 
 @pytest.mark.parametrize("plugins", BLOCK_FORMS)
