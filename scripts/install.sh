@@ -57,6 +57,7 @@ while [[ $# -gt 0 ]]; do
         *)         fail "Unknown argument: $1" ;;
     esac
 done
+SELECTED_PLUGINS="${SELECTED_PLUGINS//[[:space:]]/,}"
 
 WORK="$(mktemp -d)"
 ASKPASS_HELPER="${WORK}/askpass"
@@ -215,21 +216,22 @@ _collect_online() {
     parsed="$(python3 - "$manifest" <<'PY'
 import re, sys
 section, core, plugins = "", {}, []
-for line in open(sys.argv[1], encoding="utf-8"):
+for line in open(sys.argv[1], encoding="utf-8-sig"):
     line = re.sub(r"(^|\s)#.*", "", line).rstrip()
     top = re.match(r"([\w-]+):\s*(.*)", line)
     item = re.match(r"""\s*(-\s+)?([\w-]+):\s*["']?([^\s"']*)""", line)
+    understood = item or line in ("", "---")
     if top:
-        section, understood = top.group(1), top.group(1) != "plugins" or top.group(2) in ("", "[]")
+        section, understood = top.group(1), top.group(2) in ("", "[]")
     elif section == "core" and item:
         core[item.group(2)] = item.group(3)
-    elif section == "plugins" and line:
-        if item and item.group(1):
+    elif section == "plugins" and item:
+        if item.group(1):
             plugins.append({})
-        understood = item and plugins
-        if understood:
+        understood = plugins
+        if plugins:
             plugins[-1][item.group(2)] = item.group(3)
-    if section == "plugins" and not understood:
+    if not understood and section in ("", "core", "plugins"):
         sys.exit("not understood: " + line.strip())
 print("CORE_REPO=" + core.get("repo", ""))
 print("CORE_VERSION=" + core.get("version", ""))

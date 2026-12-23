@@ -154,23 +154,43 @@ def test_the_skill_folder_is_replaced_only_by_a_skill(fake_home, stubs, tmp_path
     assert not linked or (own / "SKILL.md").read_text() == "own"
 
 
-@pytest.mark.parametrize("plugins", BLOCK_FORMS)
-def test_every_block_form_of_a_manifest_is_read(fake_home, stubs, gh_log, tmp_path, plugins) -> None:  # noqa: F811
-    (tmp_path / "m.yaml").write_text(FORK + plugins, encoding="utf-8")
+@pytest.mark.parametrize("start, plugins", [("\ufeff", BLOCK_FORMS[0]), ("---\n", BLOCK_FORMS[1])])
+def test_every_block_form_of_a_manifest_is_read(fake_home, stubs, gh_log, tmp_path, start, plugins) -> None:  # noqa: F811
+    (tmp_path / "m.yaml").write_text(start + FORK + plugins, encoding="utf-8")
     result = _run_installer(fake_home, stubs, {"TESTPILOT_MANIFEST": str(tmp_path / "m.yaml")})
     assert result.returncode == 0, result.stderr
     assert _downloads(gh_log) == LISTED
 
 
-@pytest.mark.parametrize("plugins", [
-    "plugins:\n  - {name: pa, repo: x/pa}\n", "plugins: [{name: pa, repo: x/pa}]\n", "plugins:\n  name: pa\n",
+@pytest.mark.parametrize("manifest", [
+    *(FORK + plugins for plugins in (
+        "plugins:\n  - {name: pa, repo: x/pa}\n", "plugins: [{name: pa, repo: x/pa}]\n", "plugins:\n  name: pa\n")),
+    'core: {version: "1.0.0"}\n', 'core:\n  version : "1.0.0"\n', '{"core": {"version": "1.0.0"}}\n',
 ])
-def test_a_manifest_form_the_installer_cannot_read_is_refused(fake_home, stubs, gh_log, tmp_path, plugins) -> None:  # noqa: F811
-    (tmp_path / "m.yaml").write_text(FORK + plugins, encoding="utf-8")
+def test_a_manifest_form_the_installer_cannot_read_is_refused(fake_home, stubs, gh_log, tmp_path, manifest) -> None:  # noqa: F811
+    (tmp_path / "m.yaml").write_text(manifest, encoding="utf-8")
     result = _run_installer(fake_home, stubs, {"TESTPILOT_MANIFEST": str(tmp_path / "m.yaml")})
     assert result.returncode != 0
     assert "not understood: " in result.stderr
     assert _downloads(gh_log) == []
+
+
+def test_both_scripts_read_a_manifest_the_same_way() -> None:
+    install, bundle = (
+        re.search(r"^section, core, .*?^PY$", (ROOT / "scripts" / name).read_text(encoding="utf-8"), re.M | re.S)
+        for name in ("install.sh", "build-bundle.sh")
+    )
+    assert install.group() == bundle.group()
+
+
+@pytest.mark.parametrize("wanted", ["pa, pb", "pa pb"])
+def test_a_space_in_the_list_leaves_no_plugin_out(fake_home, stubs, gh_log, tmp_path, wanted) -> None:  # noqa: F811
+    (tmp_path / "m.yaml").write_text(FORK + BLOCK_FORMS[0], encoding="utf-8")
+    result = _run_installer(fake_home, stubs, {"TESTPILOT_MANIFEST": str(tmp_path / "m.yaml")}, ["--plugins", wanted])
+    assert result.returncode == 0, result.stderr
+    assert _downloads(gh_log) == LISTED
+    gh_log.unlink()
+    assert _build_bundle(tmp_path, FORK + BLOCK_FORMS[0], "--plugins", wanted)[1] == LISTED
 
 
 def _wheel(folder: Path, name: str, version: str, files: dict[str, str], needs: str = "") -> None:
