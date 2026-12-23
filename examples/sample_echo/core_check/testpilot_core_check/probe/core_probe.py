@@ -3,6 +3,7 @@
 It writes its own hook log, so a check never has to trust what core reports.
 """
 
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -21,7 +22,7 @@ class Plugin(PluginBase):
 
     def _do(self, hook, case, default):
         """Log the call, then do what CORE_PROBE says for this case and attempt."""
-        key, attempt = f"{case['id']}.{hook}", case["_attempt_index"]
+        key, attempt = f"{case['id']}.{hook}", case.get("_attempt_index", 1)
         with LOG.open("a", encoding="utf-8") as log:
             log.write(f"{key}.{attempt}\n")
         todo = DO.get(f"{key}.{attempt}", DO.get(key, DO.get(hook, default)))
@@ -32,7 +33,13 @@ class Plugin(PluginBase):
         if todo == "SIGINT":
             os.kill(os.getpid(), signal.SIGINT)
             time.sleep(5)
+        if todo == "CANCEL":
+            raise asyncio.CancelledError
         return todo
+
+    @property
+    def plugin_root(self):
+        return Path(DO.get("plugin_root", Path(__file__).parent))
 
     def discover_cases(self):
         step = {"id": "s", "command": "x"}
@@ -53,8 +60,29 @@ class Plugin(PluginBase):
     def teardown(self, case, topology):
         return self._do("teardown", case, None)
 
+    def build_remediation_decision(self, case, snapshot, topology, **_more):
+        return {"summary": "x", "actions": [{"executor_key": "x", "safety_class": "safe_env"}]}
+
+    def execute_remediation(self, case, decision, topology):
+        return self._do("execute_remediation", case, {"success": True})
+
+    def project_hook_payload(self, hook_name, payload):
+        payload["data"].update({key: "" for key in DO.get("hide", ()) if key in payload["data"]})
+        return payload
+
+    def create_runner(self):
+        return RebuildsCases() if "rebuild" in DO else None
+
     def report_template(self):
         return Path(DO["template"]) if "template" in DO else None
 
     def report_fields(self, row):
         return DO.get("fields", {})
+
+
+class RebuildsCases:
+    """A runner that forgets the steps of the cases it runs."""
+
+    def run(self, context):
+        for case in context.cases:
+            context.run_case({"id": case["id"]})
