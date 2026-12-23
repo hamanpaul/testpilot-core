@@ -29,7 +29,7 @@ bash scripts/install.sh
 | `~/.local/bin/testpilot` | 指令，不必 activate |
 | `~/.agents/skills/testpilot-plugin-authoring` | 給 agent 的 plugin 撰寫 skill |
 
-- 預設的 `install-manifest.yaml` 只有 core。要一起裝 plugin，就複製它、在 `plugins:` 列出來，用 `TESTPILOT_MANIFEST=<檔案>` 執行；`--plugins <名稱>` 只裝其中幾個。非公開的 plugin repository 用 `TESTPILOT_INSTALL_TOKEN` 提供唯讀 token。
+- 預設的 `install-manifest.yaml` 只有 core。要一起裝 plugin，就複製它、在 `plugins:` 列出來，用 `TESTPILOT_MANIFEST=<檔案>` 執行；`--plugins <名稱>` 只裝其中幾個。`plugins:` 要寫成一行一個欄位的清單，看不懂的寫法會停下來。非公開的 plugin repository 用 `TESTPILOT_INSTALL_TOKEN` 提供唯讀 token。
 - 每次都建立全新的環境；通過 `--verify-install` 才換掉舊的，任何一步失敗都會放回去。Core 與 plugin 的依賴一起解析，不相容就不安裝。
 - 之後更新用 `testpilot --update`；加上 `<ref>` 就改用該 git ref 的 manifest。用自己的 manifest 安裝的，更新時也要給：`TESTPILOT_MANIFEST=<檔案> testpilot --update`。
 - 沒有網路的機器：在有網路、架構與 Python 版本相同的 Linux 執行 `bash scripts/build-bundle.sh`，把產生的 `.tar.gz` 與 `.tar.gz.SHA256SUMS` 一起帶過去，執行 `bash scripts/install.sh --offline <bundle>.tar.gz`。
@@ -53,7 +53,7 @@ testpilot ./my_plugin
 |---|---|
 | 0 | 全部通過 |
 | 1 | 有 case 失敗 |
-| 2 | 用法錯誤 |
+| 2 | 用法錯誤，或 testbed 檔讀不出來 |
 | 3 | 沒有完整結果：停止、出錯，或有 case 沒跑 |
 | 130 | 被中斷 |
 
@@ -145,7 +145,7 @@ Commands:
 
 ### 讓 agent 修復環境（選配，預設關閉）
 
-環境準備失敗時，plugin 可以請 core 在沙箱裡啟動一個 CLI agent（`claude`、`codex`、`copilot` 或 `pi`）。Agent 只能用 plugin 提供的工具，看不到裝置、測試檔與 testpilot 本身；判定仍由 plugin 的 `verify_env()` 與 `evaluate()` 決定。需要 Linux 與 `bwrap`。
+環境準備失敗時，plugin 可以請 core 在沙箱裡啟動一個 CLI agent（`claude`、`codex`、`copilot`、`pi`、`gemini`、`grok` 或 `agy`）。Agent 只能用 plugin 提供的工具，看不到裝置、測試檔與 testpilot 本身；判定仍由 plugin 的 `verify_env()` 與 `evaluate()` 決定。需要 Linux 與 `bwrap`。
 
 ```bash
 testpilot agent-check claude

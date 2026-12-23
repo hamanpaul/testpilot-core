@@ -179,7 +179,7 @@ python3 -m venv .venv
 
 | 欄位 | 必填 | 規則 |
 |---|---|---|
-| `id` | 是 | 在 plugin 內唯一。換成檔名後也不能相同（英數、`.`、`_`、`-` 以外的字元會變成 `_`） |
+| `id` | 是 | 在 plugin 內唯一。換成檔名後也不能相同（英數、`.`、`_`、`-` 以外的字元會變成 `_`），不能是 `.` 或 `..`，檔名最長 245 bytes |
 | `name` | 是 | 給人看的名稱 |
 | `steps` | 是 | 不可空。每個 step 要有自己的 `id`，以及 `command`（字串，或非空字串的 list）或 `action` |
 | `steps[].depends_on` | 否 | 只能指向前面的 step。Core 只檢查名稱，不改變順序 |
@@ -257,7 +257,7 @@ return fail(case, "FailEnv", "power supply does not answer", reason_code="psu_si
 
 - 沒有呼叫 `fail()` 時，類型依階段決定（上面的表）。
 - 環境的探測不算失敗：`verify_env()` 最後回傳 `True` 時，之前用 `fail()` 留下的原因會清掉。
-- `reason_code` 是給程式讀的短代碼，寫進 trace。
+- `reason_code` 是給程式讀的短代碼，照原樣寫進 trace，不要放私密內容。
 
 ## 5. 結果無法確認，絕不是成功
 
@@ -473,7 +473,7 @@ exit code: 0
 | `record(case_id, *, passed, result_type="", duration_seconds=0.0, comment="")` | 記下 plugin 自己執行的 case。沒有重試、契約檢查與逐步記錄，報告的 `source` 是 `plugin_runner` |
 | `stop(reason, case_id="")` | 停止這個 run |
 | `unfinished_case_ids` | 還沒有結果的 case |
-| `rows`、`records` | 到目前為止的結果 |
+| `records` | 到目前為止的結果 |
 | `topology`、`project_root`、`artifact_dir`、`plugin_name`、`run_id`、`round` | 這一輪的環境 |
 
 - 每個 case 在一輪裡只能有一個結果。有 case 沒有結果時，run 不會是 PASS，exit code 是 3。
@@ -503,9 +503,9 @@ testpilot ./my_plugin --repeat 20 --stop-on-fail
 |---|---|
 | 0 | 每個選到的 case 都通過 |
 | 1 | 有 case 失敗 |
-| 2 | 指令用法錯誤，例如沒有這個 case 或 plugin |
+| 2 | 不能開始：指令用法錯誤、沒有這個 case 或 plugin，或 testbed 檔讀不出來 |
 | 3 | 沒有完整結果：停止、錯誤，或有 case 沒跑 |
-| 130 | 被使用者中斷 |
+| 130 | 被中斷：Ctrl-C、`SIGTERM`，或終端機關閉。用 `nohup` 執行時，終端機關閉不影響 |
 
 結果在 `<root>/plugins/<name>/reports/`：
 
@@ -524,6 +524,8 @@ repeat-<第一輪的 run_id>/
 ```
 
 中斷時已完成的結果仍在，`run.json` 的狀態是 `interrupted`；程序當掉時停在 `running`。
+
+`summary.json` 的 `same_source` 表示每一輪的程式與 case 是否相同。中途改過 core、plugin 或 case，或有一輪在選好 case 之前就停止，都是 `false`；這時不能把各輪當成同一個版本的結果。
 
 ### 這次跑的是哪一份程式
 
@@ -699,7 +701,7 @@ class Reporter:
 - `hidden_paths` 列出一定不能從沙箱看到的路徑；看得到就不啟動。
 - Agent 如果能在待測目標上執行任意命令，它也能騙過同一個目標上的檢查。`verify_env()` 前先重啟，或從另一個裝置檢查。
 
-何時會啟動：使用者在 `~/.config/testpilot/agents.yaml` 啟用了一個 CLI，而且 `testpilot agent-check <cli>` 對這個版本、模型與 effort 通過過。支援 `claude`、`codex`、`copilot`、`pi`；預設全部關閉。只支援有 `bwrap` 的 Linux。沒有啟用時不會呼叫 `request_takeover()`，case 照原來的樣子失敗。結果無法確認或 `abort_run=True` 之後也不會啟動。
+何時會啟動：使用者在 `~/.config/testpilot/agents.yaml` 啟用了一個 CLI，而且 `testpilot agent-check <cli>` 對這個版本、模型與 effort 通過過。支援 `claude`、`codex`、`copilot`、`pi`、`gemini`、`grok`、`agy`；預設全部關閉。只支援有 `bwrap` 的 Linux。沒有啟用時不會呼叫 `request_takeover()`，case 照原來的樣子失敗。結果無法確認或 `abort_run=True` 之後也不會啟動。
 
 | 結束 | 結果 |
 |---|---|
@@ -707,7 +709,7 @@ class Reporter:
 | `refused`、`timeout`、`tool_budget`、`output_limit`、`agent_error`，或 plugin 給的字 | `FailEnv`，comment `agent take-over ended: <原因>` |
 | `outcome_unknown` | 整個 run 停止，exit code 3 |
 
-記錄在 `agent_takeover/<case>.json`：CLI、版本、模型、effort、結束原因、每次工具呼叫、連線紀錄與用量。
+記錄在 `agent_takeover/<case>.json`：CLI、版本、模型、要求的 effort 與 CLI 自己回報的 effort（`reported_effort`，有些 CLI 不回報）、結束原因、每次工具呼叫、連線紀錄與用量。
 
 - Core 自己不寫入任何憑證，但記錄保存 CLI 送出的內容（工具參數、連線的主機名稱、模型名稱），所以要像 log 一樣看待，分享前先看過。
 - 磁碟滿或資料夾不能寫時，這份記錄會缺少；case 的結果不變，錯誤寫在 log。

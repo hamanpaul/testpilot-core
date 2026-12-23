@@ -6,7 +6,7 @@
 - [x] 1.4 `run.json`、`results.jsonl` 與來源記錄
 - [x] 1.5 預設報表、template 與 plugin 欄位
 - [x] 1.6 重複執行、總表與 exit code
-- [x] 1.7 Agent 接手：沙箱、工具伺服器、連線限制與四個 adapter
+- [x] 1.7 Agent 接手：沙箱、工具伺服器、連線限制與七個 adapter
 - [x] 1.8 安裝時整個環境換掉；離線包不含板子工具
 
 ## 2. 說明與規格
@@ -17,9 +17,9 @@
 
 ## 3. 整合
 
-- [ ] 3.1 合併審查發現的修正，`src/testpilot` 每一行與每一分支都有測試
-- [ ] 3.2 加入 `test-mapping.json`：0.3.x 的每個測試現在由什麼取代
-- [ ] 3.3 更新 README 的 CLI 說明區塊與 `changelog.d/`
+- [x] 3.1 合併審查發現的修正，`src/testpilot` 每一行與每一分支都有測試
+- [x] 3.2 加入 `test-mapping.json`：0.3.x 的每個測試現在由什麼取代；測試本體沒改、但共用資料有改的，列在 `shared_data_changed`
+- [x] 3.3 更新 README 的 CLI 說明區塊與 `changelog.d/`
 - [ ] 3.4 在副本上 archive 這個 change，再正式 archive
 
 ## 4. 需要 owner
