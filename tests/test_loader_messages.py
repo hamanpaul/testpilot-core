@@ -8,6 +8,7 @@ import click
 from click.testing import CliRunner
 import pytest
 
+from testpilot.api import load_cases_dir
 from testpilot.cli import main
 from testpilot.cli_support import load_registered_plugin
 from testpilot.core.plugin_loader import PluginLoader
@@ -126,6 +127,19 @@ def test_the_copy_at_the_path_wins_over_an_installed_one_without_init_file(proje
     assert load_plugin_project(root)[1].name == "demo" and sys.path.count(str(root)) == 1
 
 
+def test_a_second_package_comes_from_the_path_too(project):
+    body = f"from demo_rules.names import NAME\n{BODY}".replace('"demo"', "NAME")
+    for folder in ("installed", "checkout"):
+        root = project(body, folder=folder)
+        project(f"NAME = {folder!r}", folder=folder, file="demo_rules/names.py")
+    (root / "json").mkdir()
+    sys.path.append(str(root.parent / "installed"))
+    __import__("demo_mod")
+    in_use = sys.modules["json"]
+    assert load_plugin_project(root)[1].name == "checkout"
+    assert sys.modules["json"] is in_use
+
+
 def test_an_unknown_name_is_refused():
     with pytest.raises(FileNotFoundError, match="plugin not found: nope"):
         PluginLoader.from_entry_points([]).load("nope")
@@ -143,6 +157,15 @@ def test_a_loaded_plugin_and_its_cases_are_listed_as_plain_text(tmp_path, monkey
     monkeypatch.setitem(PluginLoader._overrides, "demo", make_plugin(tmp_path, [case("A", "one", "two", name="first")]))
     result = CliRunner().invoke(main, ["--root", str(tmp_path), "list-cases", "demo"])
     assert (result.exit_code, result.output) == (0, "Cases: demo\nID  Name  Steps\nA  first  2\n")
+
+
+def test_a_wrong_case_file_is_named_without_a_traceback(tmp_path, monkeypatch):
+    (tmp_path / "a.yaml").write_text("id: a\n")
+    plugin = make_plugin(tmp_path, discover_cases=lambda _self: load_cases_dir(tmp_path))
+    monkeypatch.setitem(PluginLoader._overrides, "demo", plugin)
+    result = CliRunner().invoke(main, ["--root", str(tmp_path), "list-cases", "demo"])
+    assert result.exit_code == 2
+    assert f"Error: 1 invalid case file(s):\n  {tmp_path / 'a.yaml'}: missing required keys" in result.output
 
 
 def test_a_plugin_of_four_methods_offers_nothing_more():

@@ -86,16 +86,19 @@ def _import_from_project(name: str, module_name: str, project_root: Path) -> Any
     path mode would silently exercise the installed tree instead of the one the
     operator pointed at. So the stale top-level package (and its submodules) is
     evicted first, and the result is verified to actually live under the
-    project root before it is used.
+    project root before it is used. The same goes for every other module of the
+    project, such as a second package with its verdict rules.
     """
     root_text = str(project_root)
     sys.path[:] = [root_text, *(entry for entry in sys.path if entry != root_text)]
 
-    top_level = module_name.split(".")[0]
-    cached = sys.modules.get(top_level)
-    if cached is not None and not _module_is_under(cached, project_root):
-        for stale in [key for key in sys.modules if key == top_level or key.startswith(f"{top_level}.")]:
-            del sys.modules[stale]
+    own = {entry.stem for entry in project_root.iterdir() if entry.is_dir() or entry.suffix == ".py"}
+    own -= {"__main__", "testpilot", *sys.stdlib_module_names}  # a folder json/ must not replace the json in use
+    for top_level in own | {module_name.split(".")[0]}:
+        cached = sys.modules.get(top_level)
+        if cached is not None and not _module_is_under(cached, project_root):
+            for stale in [key for key in sys.modules if key == top_level or key.startswith(f"{top_level}.")]:
+                del sys.modules[stale]
     importlib.invalidate_caches()
 
     from testpilot.api import API_VERSION

@@ -32,6 +32,7 @@ from testpilot.cli_support import (
     run_plugin_cases,
 )
 from testpilot.core.plugin_loader import PluginLoader
+from testpilot.schema.case_schema import CaseValidationError
 
 # Folder name in the wheel and below ~/.agents/skills/.
 _SKILL_NAME = "testpilot-plugin-authoring"
@@ -904,7 +905,7 @@ def main(
 
     Both forms dispatch to the same plugin-owned command, so plugin options
     apply identically. PLUGIN_PATH may be absolute or relative; a registered
-    plugin name always takes precedence over a same-named directory.
+    command always takes precedence over a same-named directory.
 
     To write a plugin, read the file that 'testpilot skill' names.
     """
@@ -957,7 +958,10 @@ def list_plugins(ctx: click.Context) -> None:
 def list_cases(ctx: click.Context, plugin_name: str) -> None:
     """List test cases for a plugin."""
     orch = get_orchestrator(ctx, plugin_name)
-    cases = orch.list_cases(plugin_name)
+    try:
+        cases = orch.list_cases(plugin_name)
+    except CaseValidationError as exc:
+        raise click.UsageError(str(exc)) from exc
     if not cases:
         console.print(f"[yellow]No cases found for plugin '{plugin_name}'.[/yellow]")
         return
