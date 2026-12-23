@@ -151,7 +151,7 @@ Commands:
 testpilot agent-check claude
 ```
 
-這會用你自己的登入，在沙箱裡做一次很小的呼叫。通過後，它會印出要放進 `~/.config/testpilot/agents.yaml` 的內容；放進去才算啟用，而且只對那個版本、模型與 effort 有效。每次接手都留下 `agent_takeover/<case>.json`，它保存 CLI 送出的內容，分享前先看過。
+這會用你自己的登入，在沙箱裡做一次很小的呼叫。通過後，它會印出要放進 `~/.config/testpilot/agents.yaml` 的內容；放進去才算啟用，而且只對那個版本、模型與 effort 有效。Core 不會更新登入；剩餘時效不到時間上限加 5 分鐘時，不啟動 agent。每次接手都留下 `agent_takeover/<case>.json`，它保存 CLI 送出的內容，分享前先看過。
 
 ## 寫 plugin
 

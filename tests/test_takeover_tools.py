@@ -135,6 +135,23 @@ def test_a_command_with_unknown_outcome_ends_the_take_over(serve, error, unknown
     assert client.call() == ("the take-over has ended", True)
 
 
+@pytest.mark.parametrize("returned", [
+    {"success": False, "outcome": "unknown"}, {"success": False, "transport_result": {"partial": True}},
+])
+def test_an_unknown_outcome_may_be_said_as_in_execute_step(serve, returned):
+    """Turned into text, it would be a good call, and the next verify_env could end in a Pass."""
+    server, connect = serve(lambda _arguments: returned)
+    assert connect().call()[1] is True
+    assert (server.stop_reason, server.unknown, server.log[0]["ok"]) == ("outcome_unknown", "an agent command", False)
+
+
+@pytest.mark.parametrize("returned", ["", "outcome: unknown", None, False, {"success": False, "outcome": "completed"}])
+def test_any_other_answer_is_only_text_for_the_agent(serve, returned):
+    server, connect = serve(lambda _arguments: returned)
+    assert connect().call() == (str(returned), False)
+    assert server.stop_reason == ""
+
+
 def test_open_connection_is_dead_after_refuse(serve):
     calls = []
     server, connect = serve(calls.append)

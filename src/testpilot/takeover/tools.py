@@ -12,7 +12,7 @@ import time
 from typing import Any
 
 from testpilot.core.cleanup_result import has_unknown_transport_outcome, project_transport_evidence
-from testpilot.core.results import OutcomeUnknown
+from testpilot.core.results import OutcomeUnknown, declared_evidence
 
 MAX_TEXT = 65_536
 MAX_LINE = 1_000_000
@@ -117,7 +117,10 @@ class ToolServer:
             entry: dict[str, Any] = {"at": round(begin - self._started, 3), "tool": name, "arguments": arguments}
             self.log.append(entry)
             try:
-                text, ok = str(self._tools[name].call(arguments)), True
+                returned = self._tools[name].call(arguments)
+                if has_unknown_transport_outcome(declared_evidence(returned)):  # said as execute_step says it
+                    raise OutcomeUnknown
+                text, ok = str(returned), True
             except StopTakeover as exc:
                 self.stop_reason, ok = str(exc) or "done", True
             except OutcomeUnknown as exc:

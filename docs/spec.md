@@ -54,7 +54,7 @@ CLI ─ 載入 plugin（檢查 api_version）─ 準備 testbed ─ 每一輪：
 
 - Agent 在 `bwrap` 沙箱裡，看不到裝置、測試檔與 testpilot。沙箱先自我檢查，任何一項不符合就不啟動 agent。
 - 工具在沙箱外由 plugin 的程式執行，一次一個，次數由 core 計算。
-- 對外只能連到該 CLI 列出的主機。
+- 對外只能連到該 CLI 列出的主機。這些主機收到什麼資料，core 看不到。
 - Agent 說什麼都不算結果。所有程序與工具都停下來之後，core 才呼叫 `verify_env()`，只有 `True` 才繼續同一次嘗試。
 
 操作方式與結束原因見指南第 14 節。

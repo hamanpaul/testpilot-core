@@ -95,6 +95,11 @@ def test_the_settings_lie_in_the_home_folder_without_xdg(home, monkeypatch):
     assert agents.settings_path() == home / ".config/testpilot/agents.yaml"
 
 
+def test_a_config_folder_that_is_no_folder_means_no_cli(home, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", "/dev/null")
+    assert enabled_agent() is None
+
+
 @pytest.mark.parametrize("text, said", [
     ("[1]", "agents.yaml must be a mapping, got list"),
     ("a: [", "agents.yaml cannot be read: ParserError"),
@@ -119,6 +124,14 @@ def test_no_shipped_cli_is_qualified():
     shipped = yaml.safe_load(agents.SHIPPED.read_text())
     assert tuple(shipped) == CLIS
     assert [entry["qualified"] for entry in shipped.values()] == [[]] * len(CLIS)
+
+
+@pytest.mark.parametrize("cli, host", [
+    ("gemini", "oauth2.googleapis.com"),  # asked at every start whether the login is valid; 403 means logged out
+    ("agy", "daily-cloudcode-pa.googleapis.com"),  # the only host in its own logs for requests to the model
+])
+def test_the_host_that_a_cli_cannot_do_without_is_listed(cli, host):
+    assert host in Agent(cli).settings["hosts"]
 
 
 # --- the checks before a start ---
@@ -508,9 +521,10 @@ def test_agent_check_wants_the_right_code_from_the_cli(sandbox_path, home, tmp_p
     assert (tmp_path / "audit.json").exists()
 
 
-@pytest.mark.parametrize("enabled, model", [("claude", "opus"), ("codex", "fable")])
-def test_agent_check_uses_the_operator_s_settings_only_for_that_cli(home, tmp_path, monkeypatch, enabled, model):
-    config(home, f"use: {enabled}\nclaude: {{model: opus}}\n")
+@pytest.mark.parametrize("enabled", ["use: claude\n", "use: codex\n", ""])
+def test_agent_check_uses_the_operator_s_settings_for_that_cli(home, tmp_path, monkeypatch, enabled):
+    """Also before the CLI is enabled: a check of other settings would say nothing about the later runs."""
+    config(home, enabled + "claude: {model: opus}\ncodex: {model: x}\n")
     used = []
 
     def not_started(_request, agent, _audit_file, **options):
@@ -519,4 +533,4 @@ def test_agent_check_uses_the_operator_s_settings_only_for_that_cli(home, tmp_pa
 
     monkeypatch.setattr(agents, "run_session", not_started)
     assert agents.check("claude", tmp_path / "audit.json")[1] is False
-    assert used == [("claude", model, {"qualified_only": False})]
+    assert used == [("claude", "opus", {"qualified_only": False})]
