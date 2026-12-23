@@ -249,6 +249,7 @@ def test_a_round_that_ends_before_its_cases_are_known_ends_the_repeat(tmp_path):
         run(make_plugin(tmp_path, discover_cases=lambda _self: int("x")), tmp_path, repeat=2)
     summary = summary_of(tmp_path)
     assert (summary["status"], summary["overall"], summary["reason"]) == ("error", "FAIL", "round 1 error: ValueError")
+    assert summary["same_source"] is False
 
 
 def test_a_repeat_that_cannot_start_leaves_no_folder_and_says_why():

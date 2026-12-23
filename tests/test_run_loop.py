@@ -257,6 +257,18 @@ def test_an_unknown_outcome_in_a_runner_aborts(tmp_path):
     assert (result["overall"], result["unfinished_case_ids"]) == ("FAIL", ["B"])
 
 
+@pytest.mark.parametrize(("asked", "count", "left"), [(None, 2, ["B"]), (["A"], 1, [])])
+def test_run_abort_json_names_the_cases_a_runner_left_out(tmp_path, asked, count, left):
+    def runner(context):
+        context.run_case(context.cases[0])
+        raise OutcomeUnknown("reset was sent")
+
+    run(make_plugin(tmp_path, runner=runner), tmp_path, asked)
+    abort = json.loads((only_run(tmp_path) / "run-abort.json").read_text(encoding="utf-8"))
+    assert (abort["executed_case_count"], abort["requested_case_count"]) == (1, count)
+    assert abort["unexecuted_case_ids"] == left
+
+
 # --- the policy of the plugin
 
 
@@ -376,6 +388,18 @@ def test_a_plugin_reporter_replaces_the_core_report(tmp_path):
     folder = only_run(tmp_path)
     assert result["plugin_report"] == "report.csv" and "report" not in record_of(tmp_path)
     assert (folder / "report.csv").is_file() and not (folder / "report.md").exists()
+
+
+@pytest.mark.parametrize(("hooks", "why"), [
+    ({"runner": lambda context: context.stop("bench_not_ready")}, "bench_not_ready"),
+    ({"runner": lambda context: None}, "the runner recorded no result for some selected cases"),
+    ({"cases": []}, "no case was selected"),
+])
+def test_core_writes_the_report_of_a_run_without_a_result(tmp_path, hooks, why):
+    run(make_plugin(tmp_path, create_reporter=lambda _self: Reporter(), **hooks), tmp_path)
+    folder = only_run(tmp_path)
+    assert f"- Reason: {why}\n" in (folder / "report.md").read_text(encoding="utf-8")
+    assert not (folder / "report.csv").exists()
 
 
 def test_core_writes_the_report_of_a_run_that_broke_off(tmp_path):

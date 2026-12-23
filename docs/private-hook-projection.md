@@ -64,7 +64,12 @@ deterministic and should not perform I/O.
 Core merges only its supported controls from the projected return: the
 case-local `max_attempts` adjustment, `HookResult.proceed` / `advice`, and the
 existing remediation history, tier-2 audit, recovery marker, failure snapshot,
-remediation decision, transport evidence, and abort controls. Observer edits
+remediation decision, transport evidence, and abort controls. A projector
+cannot hide that the run has to stop: when a repair hook reports an unknown
+outcome or asks for `abort_run`, Core stops even if the projection dropped the
+field. A dropped `abort_reason` is shown as `plugin_failure_abort`. A projector
+that drops both `remediation_history` and `remediation_trace_entry` also loses
+the result type `PassAfterRemediation`. Observer edits
 to step results, commands, outputs, the case, or earlier attempts cannot change
 the verdict or overwrite the retained evidence.
 
@@ -77,7 +82,9 @@ its category and reason remain available even if the projector removes
 case fallback. A present but invalid or mismatched snapshot uses Core's normal
 phase defaults without reading private case evidence.
 
-If deep-copying fails, the projector raises, or the returned envelope is
+In the copied `data`, a value that cannot be copied, such as a process or a
+lock, is replaced by its type name; the evaluator keeps the original. If
+`context` cannot be copied, the projector raises, or the returned envelope is
 malformed, Core stops the case with the finite reason
 `hook_payload_projection_failed`. It does not retry with the raw payload or
 format the projector exception. If safe transport evidence already says the

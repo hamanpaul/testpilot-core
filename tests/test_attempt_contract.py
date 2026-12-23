@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import enum
 import json
+import threading
 from typing import Any
 
 import pytest
@@ -257,6 +258,40 @@ def test_the_same_words_without_the_marker_say_nothing(tmp_path):
 
 
 # -- abort and teardown -------------------------------------------------------
+
+
+def _keep_lock(c: Any, *_args: Any) -> bool:
+    c["_monitor"] = threading.Lock()  # a process, a socket and a log file hold one too
+    return True
+
+
+@pytest.mark.parametrize("hooks", [
+    {"setup_env": _keep_lock},
+    {"execute_step": lambda *_: {"success": True, "output": "o", "readers": [threading.Lock()]}},
+])
+def test_a_handle_in_the_case_or_a_step_result_costs_neither_the_reason_nor_the_teardown(tmp_path, hooks):
+    plugin = make_plugin(tmp_path, **hooks, evaluate=lambda c, *_: fail(c, "FailTest", "wrong answer"))
+    result = run(plugin, tmp_path)
+    assert [row["comment"] for row in result["results"]] == ["wrong answer (failed after 2/2 attempts)"] * 2
+    assert plugin.calls.count("teardown:A") == 2
+
+
+@pytest.mark.parametrize(("teardown", "why"), [
+    ({"status": "failed", "reason_code": "outlet_still_on", "comment": "outlet 3"}, "outlet_still_on"),
+    (_raise(OutcomeUnknown("off was sent")), "command outcome unknown: off was sent"),
+    (_raise(RuntimeError("private")), "cleanup_exception"),
+])
+def test_ctrl_c_does_not_hide_that_the_teardown_failed(tmp_path, caplog, teardown, why):
+    with pytest.raises(KeyboardInterrupt):
+        run(make_plugin(tmp_path, execute_step=_raise(KeyboardInterrupt()), teardown=teardown), tmp_path)
+    assert caplog.messages == [f"teardown of case A failed: {why}"]
+
+
+def test_run_pipeline_gives_a_step_the_default_time_limit(tmp_path):
+    seen: list[float] = []
+    plugin = make_plugin(tmp_path, execute_step=lambda _c, step, *_: seen.append(step["timeout"]) or {"success": True})
+    assert plugin.run_pipeline(case("A"), None)["verdict"] is True
+    assert seen == [165.0]
 
 
 def _give_up(c: Any, *_args: Any, **options: Any) -> bool:

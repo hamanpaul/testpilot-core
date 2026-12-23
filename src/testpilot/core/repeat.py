@@ -82,7 +82,7 @@ def run_rounds(
         cases = source.get("cases") if index == 1 else cases
         # A recorded hash is always that of the code this process loaded; only these lists show an edit.
         edited = [source.get(name, {}).get("changed_during_run") for name in ("core", "plugin")]
-        summary["same_source"] &= edited == [[], []] and source["cases"] == cases
+        summary["same_source"] &= edited == [[], []] and source["cases"] == cases != {}
         if stop:
             summary.update(
                 finished_at=now_iso(), reason=stop,

@@ -134,6 +134,20 @@ def test_misuse_in_a_runner_is_an_error_that_says_why(tmp_path, misuse, text):
     assert stored_run(tmp_path)["reason"] == text
 
 
+def test_a_case_changed_in_place_is_refused(tmp_path):
+    def runner(context):
+        context.cases[0]["steps"].clear()
+        context.run_case(context.cases[0])
+
+    with pytest.raises(PluginContractError, match="case 'A' is not the selected one"):
+        run(make_plugin(tmp_path, runner=runner, execute_step={"success": False}), tmp_path)
+    assert stored_run(tmp_path)["overall"] == "FAIL"
+
+
+def test_a_case_may_hold_an_object_that_equals_only_itself(tmp_path):
+    assert run(make_plugin(tmp_path, [case("A", probe=object())], runner=run_all), tmp_path)["overall"] == "PASS"
+
+
 @pytest.mark.parametrize("runner", [None, run_all, swallow])
 def test_no_case_starts_after_an_abort(tmp_path, runner):
     plugin = make_plugin(tmp_path, runner=runner, setup_env=dead_bench)
