@@ -137,6 +137,7 @@ def _supervise(
     audit["egress"] = egress.log
 
     process, status, inside = _start(launch, io, cleanup)
+    errors = bytearray()
     server: ToolServer | None = None
     try:
         try:
@@ -165,7 +166,7 @@ def _supervise(
         audit["tool_calls"] = server.log
         process.stdin.write(b"go\n")
         process.stdin.close()
-        audit["end_reason"] = _watch(process, server, output, started + request.seconds)
+        audit["end_reason"] = _watch(process, server, output, errors, started + request.seconds)
     finally:
         # 1 refuse new calls, 2 kill the sandbox and prove it is empty, 3 wait for the call in flight.
         ended = audit["end_reason"]
@@ -181,7 +182,10 @@ def _supervise(
                 "agent processes are still running" if audit["survivors"] else "an agent command is still running"
             )
         else:  # a tool may have given up after the CLI had ended by itself
-            audit.update(end_reason=server.stop_reason if ended == "done" and server.stop_reason else ended, detail="")
+            audit.update(  # a CLI that fails says why at the end of its stderr
+                end_reason=server.stop_reason if ended == "done" and server.stop_reason else ended,
+                detail=" ".join(errors[-500:].decode(errors="replace").split()) if ended == "agent_error" else "",
+            )
 
 
 def _start(launch: Launch, io: Path, cleanup: contextlib.ExitStack) -> tuple[Any, Any, dict[str, int]]:
@@ -207,7 +211,8 @@ def _kill(process: Any, inside: Mapping[str, int]) -> list[int]:
     """Kill everything in the sandbox. Return the host pids that are still in there.
 
     Killing bwrap alone is not enough: --die-with-parent is not armed yet when a start is
-    refused early. Without a known namespace no agent was started; its input is closed.
+    refused early. Without a known namespace no agent was started, but Ctrl-C in those first
+    milliseconds can leave a bwrap process that waits for ever with the agent's files in RAM.
     """
     process.kill()
     process.wait()
@@ -222,8 +227,8 @@ def _kill(process: Any, inside: Mapping[str, int]) -> list[int]:
     return alive
 
 
-def _watch(process: Any, server: ToolServer, output: bytearray, deadline: float) -> str:
-    streams, total = [process.stdout, process.stderr], 0
+def _watch(process: Any, server: ToolServer, output: bytearray, errors: bytearray, deadline: float) -> str:
+    streams = {process.stdout: output, process.stderr: errors}
     while streams:
         left = deadline - time.monotonic()
         if left <= 0:
@@ -232,11 +237,10 @@ def _watch(process: Any, server: ToolServer, output: bytearray, deadline: float)
             return server.stop_reason
         for stream in select.select(streams, [], [], min(left, 0.2))[0]:
             data = os.read(stream.fileno(), 65536)
-            if not data:
-                streams.remove(stream)
-            elif stream is process.stdout:
-                output += data
-            total += len(data)
-        if total > MAX_OUTPUT:
+            if data:
+                streams[stream].extend(data)
+            else:
+                del streams[stream]
+        if len(output) + len(errors) > MAX_OUTPUT:
             return "output_limit"
     return server.stop_reason or ("agent_error" if process.wait(5) else "done")

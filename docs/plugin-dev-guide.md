@@ -700,12 +700,14 @@ class Reporter:
 - 工具只能碰到這個 case 的待測目標，不能碰 case 檔、判定或其他裝置。Core 一次只執行一個呼叫，但不知道有哪些裝置。
 - 一次呼叫不可以超過 `call_seconds`（預設 30 秒）。
 - 命令的結果無法確認時 `raise OutcomeUnknown("…")`；整個 run 停止。
-- `raise StopTakeover` 表示可以重新檢查。`raise StopTakeover("console_busy")` 表示放棄，並用這個字當原因；例如有人正在用同一個連線。
+- `raise StopTakeover` 表示可以重新檢查。`raise StopTakeover("console_busy")` 表示放棄，並用這個字當原因；例如有人正在用同一個連線。用自己的字，不要用下表中 core 的字：`refused` 表示沒有啟動 agent，報表就不會列出這個 case。
 - `seconds` 與 `max_tool_calls` 每次都要給；core 沒有預設值。
 - `hidden_paths` 列出一定不能從沙箱看到的路徑；看得到就不啟動。
 - Agent 如果能在待測目標上執行任意命令，它也能騙過同一個目標上的檢查。`verify_env()` 前先重啟，或從另一個裝置檢查。
 
-何時會啟動：使用者在 `~/.config/testpilot/agents.yaml` 啟用了一個 CLI，而且 `testpilot agent-check <cli>` 對這個版本、模型與 effort 通過過。支援 `claude`、`codex`、`copilot`、`pi`、`gemini`、`grok`、`agy`；預設全部關閉。只支援有 `bwrap` 的 Linux。沒有啟用時不會呼叫 `request_takeover()`，case 照原來的樣子失敗。結果無法確認或 `abort_run=True` 之後也不會啟動。
+何時會啟動：使用者在 `~/.config/testpilot/agents.yaml` 啟用了一個 CLI，而且 `testpilot agent-check <cli>` 對這個版本、模型與 effort 通過過。支援 `claude`、`codex`、`copilot`、`pi`、`gemini`、`grok`、`agy`；預設全部關閉，其中 `gemini`、`grok`、`agy` 還沒有用真的登入執行過。只支援有 `bwrap` 的 Linux。沒有啟用時不會呼叫 `request_takeover()`，case 照原來的樣子失敗。結果無法確認或 `abort_run=True` 之後也不會啟動。
+
+登入的剩餘時效必須比 `seconds` 多 5 分鐘，否則結束原因是 `refused`。Core 不會更新登入，而 Google 的登入一次只有約一小時，所以長時間無人看著的 run 要先想好用哪個 CLI。`copilot` 與 `grok` 的時效 core 查不到，不會事先檢查。
 
 | 結束 | 結果 |
 |---|---|
@@ -713,9 +715,10 @@ class Reporter:
 | `refused`、`timeout`、`tool_budget`、`output_limit`、`agent_error`，或 plugin 給的字 | `FailEnv`，comment `agent take-over ended: <原因>` |
 | `outcome_unknown` | 整個 run 停止，exit code 3 |
 
-記錄在 `agent_takeover/<case>.json`：CLI、版本、模型、要求的 effort 與 CLI 自己回報的 effort（`reported_effort`，有些 CLI 不回報）、結束原因、每次工具呼叫、連線紀錄與用量。
+記錄在 `agent_takeover/<case>.json`：CLI、版本、模型、要求的 effort 與 CLI 自己回報的 effort（`reported_effort`，有些 CLI 不回報）、結束原因與說明（`detail`；沒有啟動的理由，或 CLI 失敗時最後印出的錯誤）、每次工具呼叫、連線紀錄與用量。
 
-- Core 自己不寫入任何憑證，但記錄保存 CLI 送出的內容（工具參數、連線的主機名稱、模型名稱），所以要像 log 一樣看待，分享前先看過。
+- Core 自己不寫入任何憑證，但記錄保存 CLI 送出的內容（工具參數、連線的主機名稱、模型名稱、錯誤訊息），所以要像 log 一樣看待，分享前先看過。
+- Agent 只能連到該 CLI 列出的主機，但這擋不住資料送出去：工具的輸出會送到 CLI 背後的服務，core 也看不到加密的內容。Google 的一個主機可以通到它的其他 API，記錄裡只看得到列出的那一個。
 - 磁碟滿或資料夾不能寫時，這份記錄會缺少；case 的結果不變，錯誤寫在 log。
 - 沙箱擋住檔案內容，但不隱藏路徑名稱：agent 從 mount 表看得到 host 的路徑，其中可能有使用者名稱。
 

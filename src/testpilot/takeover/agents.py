@@ -60,20 +60,23 @@ def settings_path() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "testpilot" / "agents.yaml"
 
 
-def enabled_agent(path: Path | None = None) -> Agent | None:
-    """The CLI the operator switched on with ``use: <cli>``; None, the default, means no take-over."""
-    path = path or settings_path()
-    if not path.is_file():
-        return None
+def enabled_agent(cli: str | None = None) -> Agent | None:
+    """The CLI the operator switched on with ``use: <cli>``; None, the default, means no take-over.
+
+    With *cli* it is that one, enabled or not. The operator's changes to its settings count in both cases.
+    """
     try:
-        own = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        own = yaml.safe_load(settings_path().read_text(encoding="utf-8")) or {}
+    except (FileNotFoundError, NotADirectoryError):
+        own = {}
     except (OSError, ValueError, yaml.YAMLError) as exc:
         raise AgentSettingsError(f"agents.yaml cannot be read: {type(exc).__name__}") from exc
     if not isinstance(own, dict):
         raise AgentSettingsError(f"agents.yaml must be a mapping, got {type(own).__name__}")
-    cli = own.pop("use", None)
-    if not isinstance(cli, str | None):
-        raise AgentSettingsError(f"agents.yaml: use must name one CLI, got {type(cli).__name__}")
+    use = own.pop("use", None)
+    if not isinstance(use, str | None):
+        raise AgentSettingsError(f"agents.yaml: use must name one CLI, got {type(use).__name__}")
+    cli = cli or use
     return None if cli is None else Agent(cli, own)
 
 
@@ -130,9 +133,7 @@ class Agent:
 
 def check(cli: str, audit_file: Path) -> tuple[TakeoverResult, bool]:
     """Let the CLI call one harmless tool in the real sandbox, with the operator's login."""
-    agent = enabled_agent()
-    if agent is None or agent.cli != cli:
-        agent = Agent(cli)
+    agent = enabled_agent(cli)
     code, seen = secrets.token_hex(4), []
 
     def confirm(arguments: dict[str, Any]) -> str:
@@ -159,7 +160,7 @@ def _version(program: str) -> str:
 
 
 def _check_credential(path: Path, field: str, seconds: float) -> None:
-    """Refresh hosts are never reachable, so a login that ends too early must stop the start."""
+    """No CLI can keep a renewed login in the sandbox, so one that ends too early must stop the start."""
     if not path.is_file():
         raise Refused(f"no login found: ~/{path.relative_to(Path.home())}")
     if not field:

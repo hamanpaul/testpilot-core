@@ -76,6 +76,8 @@ def test_a_good_session(take_over):
     ("init()\nwhile True: print('x' * 65536)", "output_limit", ""),
     ("init()\nwhile True: print('x' * 65536, file=sys.stderr)", "output_limit", ""),
     ("init(); sys.exit(3)", "agent_error", ""),
+    ("init(); sys.exit('x' * 9000 + ' Error: not\\n signed in')", "agent_error", "x" * 477 + " Error: not signed in"),
+    ("init(); print('Warning: old', file=sys.stderr)", "done", ""),
     ("init('other')", "agent_error", "asked for model m, the CLI reported other"),
     ("call()", "agent_error", "asked for model m, the CLI reported nothing"),
     ("init(tools=['Read', 'mcp__board__fix', 'Bash'])", "agent_error", "the CLI offered other tools: Bash, Read"),
@@ -86,7 +88,7 @@ def test_a_good_session(take_over):
 def test_a_session_that_went_wrong_has_its_own_end_reason(take_over, code, end_reason, detail):
     result = take_over(code, seconds=0.5 if end_reason == "timeout" else 20)
     assert (result.end_reason, result.audit["detail"], result.audit["survivors"]) == (end_reason, detail, [])
-    assert not result.completed
+    assert result.completed is (end_reason == "done")
 
 
 @pytest.mark.parametrize("stated, end_reason, detail", [
