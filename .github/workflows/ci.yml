@@ -98,4 +98,4 @@ jobs:
           code=0
           /tmp/core/bin/testpilot --root "$(mktemp -d)" "$check" --case control-must-fail || code=$?
           test "$code" = 1
-          cd "$check" && python -m testpilot_core_check.judge "$CORE_CHECK_EVIDENCE"
+          cd "$check" && /tmp/core/bin/python -m testpilot_core_check.judge "$CORE_CHECK_EVIDENCE"
