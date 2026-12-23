@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import json
 import math
-from typing import Any, Callable, Literal, get_args
+from typing import Any, Callable, Literal
 from uuid import uuid4
 
 UsagePurpose = Literal["case_planning", "agent_recovery", "run_analysis_batch", "run_analysis_reducer"]
@@ -93,10 +93,6 @@ class UsageSnapshot:
     def model_tokens(self, *, case_id: str | None = None, purpose: UsagePurpose | None = None) -> int:
         return sum(row.model_tokens for row in self.usage if (case_id is None or row.case_id == case_id) and (purpose is None or row.purpose == purpose))
 
-    def case_totals(self, case_id: str) -> dict[str, int]:
-        rows = [row for row in self.usage if row.case_id == case_id]
-        return {"input_tokens": sum(row.input_tokens for row in rows), "output_tokens": sum(row.output_tokens for row in rows), "model_tokens": sum(row.model_tokens for row in rows), "cache_read_tokens": sum(row.cache_read_tokens for row in rows), "cache_write_tokens": sum(row.cache_write_tokens for row in rows)}
-
 
 class UsageLedger:
     def __init__(self) -> None:
@@ -117,8 +113,6 @@ class UsageLedger:
 
     def start_invocation(self, *, run_id: str, session_id: str, case_id: str | None, purpose: UsagePurpose, model: str) -> UsageBinding:
         self._check_mutable()
-        if purpose not in get_args(UsagePurpose):
-            raise ValueError(f"unsupported usage purpose: {purpose}")
         binding = UsageBinding(str(uuid4()), run_id, session_id, case_id, purpose, model, _now())
         self._bindings[binding.invocation_id] = binding
         self._journal.append({"event": "invocation_started", "invocation_id": binding.invocation_id, "run_id": run_id, "session_id": session_id, "case_id": case_id, "purpose": purpose, "allocation": binding.allocation, "model": model, "started_at": binding.started_at})
@@ -193,8 +187,6 @@ class UsageLedger:
 
     def finish_invocation(self, binding: UsageBinding, *, status: InvocationStatus, error_type: str = "") -> None:
         self._check_mutable()
-        if status not in ("completed", "failed"):
-            raise ValueError(f"unsupported invocation status: {status}")
         exact = any(row.invocation_id == binding.invocation_id for row in self._usage)
         record = InvocationRecord(binding.invocation_id, binding.run_id, binding.session_id, binding.case_id, binding.purpose, binding.allocation, binding.model, binding.started_at, _now(), status, error_type if status == "failed" else "", "exact" if exact else "unavailable")
         self._invocations.append(record)

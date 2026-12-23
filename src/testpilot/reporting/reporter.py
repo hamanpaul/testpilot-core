@@ -134,11 +134,7 @@ def _suite_timing_rows(
     rows: list[dict[str, str]] = []
     if isinstance(raw_rows, Sequence) and not isinstance(raw_rows, (str, bytes)):
         for item in raw_rows:
-            if not isinstance(item, Mapping):
-                continue
             metric = str(item.get("metric", item.get("label", ""))).strip()
-            if not metric:
-                continue
             started_at = str(item.get("started_at", "")).strip()
             finished_at = str(item.get("finished_at", "")).strip()
             duration = _format_duration(item.get("duration_seconds"))
@@ -165,11 +161,8 @@ def _suite_timing_rows(
     ]
     duration_total = 0.0
     for case in case_results:
-        value = case.get("case_duration_seconds")
-        if value is None:
-            continue
         try:
-            duration_total += float(value or 0.0)
+            duration_total += float(case.get("case_duration_seconds") or 0)
         except (TypeError, ValueError):
             continue
     if started_values or finished_values or duration_total > 0:
@@ -253,9 +246,8 @@ class MarkdownReporter:
         lines.append("")
         lines.append(f"- **Date**: {meta.get('date', datetime.now(timezone.utc).strftime('%Y-%m-%d'))}")
         for key in [k for k, v in meta.items() if isinstance(v, str) and k not in ("title", "date", "output_stem")]:
-            if key in meta:
-                label = key.replace("_", " ").title()
-                lines.append(f"- **{label}**: {meta[key]}")
+            label = key.replace("_", " ").title()
+            lines.append(f"- **{label}**: {meta[key]}")
         lines.append("")
 
     @staticmethod
@@ -386,10 +378,9 @@ class MarkdownReporter:
                 "tester",
             }
             extras = {k: v for k, v in case.items() if k not in shown}
-            if extras:
-                for k, v in extras.items():
-                    lines.append(f"- **{k}**: {v}")
-                lines.append("")
+            for k, v in extras.items():
+                lines.append(f"- **{k}**: {v}")
+            lines.append("")
             lines.append("</details>")
             lines.append("")
 

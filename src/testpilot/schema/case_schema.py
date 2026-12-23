@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-import logging
 from pathlib import Path
 from typing import Any
 
 import yaml
-
-log = logging.getLogger(__name__)
 
 # 必要的頂層欄位
 REQUIRED_TOP_KEYS = {"id", "name", "steps", "pass_criteria"}
@@ -117,9 +114,6 @@ def load_case(
 ) -> dict[str, Any]:
     """載入並驗證單一 test case YAML 檔。"""
     path = Path(path)
-    if not path.exists():
-        raise FileNotFoundError(f"case file not found: {path}")
-
     with open(path, "r", encoding="utf-8") as f:
         data = yaml.safe_load(f)
 

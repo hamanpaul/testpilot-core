@@ -7,7 +7,6 @@ beyond optional Google Fonts for Montserrat / Noto Sans TC.
 from __future__ import annotations
 
 import html
-import re
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -25,28 +24,12 @@ from testpilot.reporting.reporter import (
 # Constants
 # ---------------------------------------------------------------------------
 
-_STATUS_COLORS: dict[str, tuple[str, str]] = {
-    # verdict → (background, text)
-    "pass": ("#e8f8f5", "#1AB39F"),
-    "fail": ("#fce4e6", "#DC3545"),
-    "error": ("#fce4e6", "#DC3545"),
-    "not_supported": ("#e8f4fd", "#00ADDC"),
-    "not supported": ("#e8f4fd", "#00ADDC"),
-    "skip": ("#e8f4fd", "#00ADDC"),
-    "n/a": ("#f5f5f5", "#5F6368"),
-}
-
 _OVERALL_COLORS: dict[str, tuple[str, str]] = {
+    # verdict → (background, text)
     "Pass": ("#e8f8f5", "#1AB39F"),
     "Failed": ("#fce4e6", "#DC3545"),
     "Mixed": ("#fff8e1", "#FEB80A"),
-    "Non-pass expected": ("#e8f4fd", "#00ADDC"),
 }
-
-_LOG_RANGE_RE = re.compile(r"^L(?P<start>\d+)(?:-L(?P<end>\d+))?$")
-_MAX_LOG_SNIPPET_LINES = 120
-_TRUNCATED_HEAD_LINES = 60
-_TRUNCATED_TAIL_LINES = 60
 
 
 def _esc(value: Any) -> str:
@@ -63,7 +46,7 @@ def _chip(text: str, bg: str, fg: str) -> str:
 
 
 def _overall_chip(status: str) -> str:
-    bg, fg = _OVERALL_COLORS.get(status, ("#f5f5f5", "#5F6368"))
+    bg, fg = _OVERALL_COLORS[status]
     return _chip(status, bg, fg)
 
 
@@ -236,7 +219,6 @@ class HtmlReporter:
         output_path: Path,
     ) -> Path:
         summary = _summary_payload(case_results, meta)
-        artifact_dir = output_path.parent
         parts: list[str] = []
         parts.append(self._doc_open(meta))
         parts.append(self._version_manifest_section(meta))
@@ -245,7 +227,7 @@ class HtmlReporter:
         parts.append(self._timing_section(meta, case_results))
         parts.append(self._suite_summary_section(summary))
         parts.append(self._per_case_timing(case_results))
-        parts.append(self._case_details(case_results, artifact_dir))
+        parts.append(self._case_details(case_results))
         parts.append(self._doc_close())
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text("\n".join(parts), encoding="utf-8")
@@ -274,11 +256,9 @@ class HtmlReporter:
             f"<h1>{title}</h1>",
             '<div class="meta">',
         ]
-        for key in [k for k, v in meta.items() if isinstance(v, str) and k not in ("title", "output_stem")]:
-            val = meta.get(key, "")
-            if val:
-                label = key.replace("_", " ").title()
-                lines.append(f"<span><strong>{label}:</strong> {_esc(val)}</span>")
+        for key in [k for k, v in meta.items() if v and isinstance(v, str) and k not in ("title", "output_stem")]:
+            label = key.replace("_", " ").title()
+            lines.append(f"<span><strong>{label}:</strong> {_esc(meta[key])}</span>")
         lines.append("</div>")
         return "\n".join(lines)
 
@@ -432,10 +412,7 @@ class HtmlReporter:
     # -- per-case collapsible details ---------------------------------------
 
     @staticmethod
-    def _case_details(
-        case_results: Sequence[Mapping[str, Any]],
-        artifact_dir: Path,
-    ) -> str:
+    def _case_details(case_results: Sequence[Mapping[str, Any]]) -> str:
         if not case_results:
             return ""
         lines = ["<h2>Case Details</h2>"]
@@ -449,11 +426,8 @@ class HtmlReporter:
 
             # Meta line
             diag = case.get("diagnostic_status", "")
-            meta_parts = []
             if diag:
-                meta_parts.append(f"<strong>Diagnostic:</strong> {_esc(diag)}")
-            if meta_parts:
-                lines.append(f'<div class="detail-meta">{" &nbsp;|&nbsp; ".join(meta_parts)}</div>')
+                lines.append(f'<div class="detail-meta"><strong>Diagnostic:</strong> {_esc(diag)}</div>')
 
             comment = str(case.get("comment", "")).strip()
             if comment:
@@ -478,20 +452,16 @@ class HtmlReporter:
 
             # Remediation history
             remediation = case.get("remediation_history")
-            if remediation and isinstance(remediation, list):
+            if remediation:
                 lines.append("<p><strong>Remediation History</strong></p>")
                 for entry in remediation:
-                    if isinstance(entry, dict):
-                        summary_text = entry.get("summary", "")
-                        source = entry.get("decision_source", "")
-                        applied = entry.get("applied", False)
-                        lines.append(
-                            f'<div class="detail-meta">'
-                            f"Attempt {entry.get('attempt_index', '?')}: "
-                            f"{_esc(summary_text)} "
-                            f"(source: {_esc(source)}, applied: {applied})"
-                            f"</div>"
-                        )
+                    lines.append(
+                        f'<div class="detail-meta">'
+                        f"Attempt {entry.get('attempt_index', '?')}: "
+                        f"{_esc(entry.get('summary', ''))} "
+                        f"(source: {_esc(entry.get('decision_source', ''))}, applied: {entry.get('applied', False)})"
+                        f"</div>"
+                    )
 
             lines.append("</div></details>")
         return "\n".join(lines)
