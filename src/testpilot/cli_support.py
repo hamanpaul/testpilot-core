@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
 import click
-from testpilot._plain import Console
 
+from testpilot._plain import Console
 from testpilot.core.orchestrator import Orchestrator
 from testpilot.core.plugin_base import IncompatiblePluginError
 from testpilot.core.plugin_loader import OLDER_SDK_HINT, PluginLoader
@@ -19,16 +20,6 @@ from testpilot.takeover.agents import AgentSettingsError
 console = Console()
 log = logging.getLogger(__name__)
 
-
-def run_command_guidance() -> str:
-    return (
-        "Correct format:\n"
-        "  testpilot run <plugin_name> [--case <case_id>]\n\n"
-        "Example:\n"
-        "  testpilot run sample_echo --case echo-hello\n\n"
-        "Tip:\n"
-        "  testpilot list-cases sample_echo"
-    )
 
 class CliRegistrar:
     """Register installed plugin-owned click commands on the testpilot root group."""
@@ -59,13 +50,19 @@ def load_registered_plugin(plugin_name: str) -> Any:
 def get_orchestrator(ctx: Any, plugin_name: str | None = None) -> Orchestrator:
     """Build an Orchestrator with the testbed that belongs to *plugin_name*."""
     root = ctx.obj["root"]
-    if plugin_name is None:
-        return Orchestrator(project_root=root)
-    plugin = load_registered_plugin(plugin_name)
-    testbed = effective_testbed(plugin.plugin_root, plugin_name, root / "configs")
-    orchestrator = Orchestrator(project_root=root)
-    orchestrator.config = orchestrator._config_nobody_chose = TestbedConfig(testbed)
-    return orchestrator
+    plugin = load_registered_plugin(plugin_name) if plugin_name is not None else None
+    try:
+        if plugin is None:
+            return Orchestrator(project_root=root)
+        testbed = effective_testbed(plugin.plugin_root, plugin_name, root / "configs")
+        # By default it reads configs/testbed.yaml, which can be a broken file of another plugin.
+        orchestrator = Orchestrator(project_root=root, config_path=testbed or os.devnull)
+        orchestrator.config = orchestrator._config_nobody_chose = TestbedConfig(testbed)
+        return orchestrator
+    except Exception as exc:
+        # Only the kind and the place: the text of the error can quote a value of the file.
+        where = getattr(exc, "problem_mark", None) or ""
+        raise click.UsageError(f"configs/testbed.yaml cannot be used: {type(exc).__name__}{where}") from exc
 
 
 EXIT_FAILED, EXIT_NOT_FINISHED, EXIT_INTERRUPTED = 1, 3, 130
