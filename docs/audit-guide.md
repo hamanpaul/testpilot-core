@@ -124,5 +124,5 @@ PR 時，主 agent 應改走 `testpilot audit ...` 工作流，而不是直接�
 ## 9. 參考
 
 - 設計文件：`docs/superpowers/specs/2026-04-27-audit-mode-design.md`
-- OpenSpec main spec：`openspec/specs/audit-mode/spec.md`
+- OpenSpec spec（已封存）：`openspec/changes/archive/2026-04-28-add-audit-mode/specs/audit-mode/spec.md`
 - OpenSpec archive：`openspec/changes/archive/2026-04-28-add-audit-mode/`
