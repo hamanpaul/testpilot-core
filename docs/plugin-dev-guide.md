@@ -225,7 +225,7 @@ Core 只讀這幾個 key，其他 key 原樣交給 `evaluate()`：
 | `output` | 字串，寫進 `agent_trace/` |
 | `command` | 實際執行的命令；沒給就用 step 的 `command` |
 | `outcome` | `"completed"`（預設）或 `"unknown"`（第 5 節） |
-| `transport_result` | 工具回報的原始收據；裡面說「不確定」時，core 當成 `unknown` |
+| `transport_result` | SDK 1.x 的收據，保留給既有程式。Core 只認得第 5 節列出的寫法 |
 
 `evaluate()` 的 `results` 是 `{"steps": {step_id: 該 step 的結果}}`。
 
@@ -263,17 +263,18 @@ return fail(case, "FailEnv", "power supply does not answer", reason_code="psu_si
 
 命令逾時、連線中斷、工具被中止時，常常不知道命令有沒有生效。這時不能回報成功，也不能直接重試：重做一次可能造成第二次動作。
 
-三種說法效果相同：
+兩種說法效果相同：
 
 ```python
 raise OutcomeUnknown("reboot: no answer in 30 s")           # 任何 hook 都可以
 return {"success": False, "outcome": "unknown"}              # execute_step
-return {"success": False, "transport_result": receipt}       # 收據裡有 partial: true、status: accepted 等
 ```
 
-結果是 `FailEnv`，comment 是 `command outcome unknown`。Core 不重試、不呼叫 `teardown()`，並停止整個 run（狀態 `aborted`，原因 `command_outcome_unknown`，exit code 3）。先由人確認待測目標的狀態，再重新執行。
+結果是 `FailEnv`，comment 是 `command outcome unknown`；`OutcomeUnknown` 的文字接在後面。Core 不重試、不呼叫 `teardown()`，並停止整個 run（狀態 `aborted`，原因 `command_outcome_unknown`，exit code 3）。先由人確認待測目標的狀態，再重新執行。
 
 Core 只看得到 plugin 說出來的事。工具回報「逾時後以中斷字元救回」時，即使 return code 是 0，也要由 plugin 宣告 `unknown`；把這件事放在自己的 key 裡，core 不會讀。
+
+既有程式可以把收據放在 `transport_result`，但 core 只認得這些寫法：`outcome: unknown`、`outcome: ambiguous`、`outcome: accepted`、`status: accepted`、`partial: true`、`ambiguous: true`、`non_replayable: true`、`input_integrity: uncertain`、`error_code: COMMAND_OUTCOME_UNKNOWN`。**不要用清單以外的寫法：`success` 是 `True` 時，case 就可能通過**，例如 `status: unknown` 或 `timed_out: true`。新的 plugin 只用上面兩種說法。
 
 確定只讀取狀態、重做也沒有影響的命令，逾時可以當作普通失敗：回傳 `{"success": False}`。
 
@@ -655,9 +656,9 @@ class Reporter:
 ```
 
 - 有 reporter 時，core 不再寫 `report.md`。Reporter 失敗時，core 寫預設報表並註明。
-- Run 被中斷、出錯，或在第一個 case 之前就停止時，不會呼叫 reporter；core 寫自己的報表。
+- Run 被中斷、出錯，或還沒有任何 case 的結果就結束時，不會呼叫 reporter；core 寫自己的報表。
 - 每一輪可能建立一次以上，所以建構時不要寫檔。
-- `RunResult` 有 `cases`、`run_id`、`run_date`、`plugin_name`、`plugin_version`、`artifact_dir`、`agent_trace_dir`、`round`、`status`、`cases_count`、`execution_policy`，以及 `prepare_run()` 給的 `artifacts`。
+- `RunResult` 有 `cases`、`run_id`、`run_date`、`plugin_name`、`plugin_version`、`artifact_dir`、`agent_trace_dir`、`round`、`status`、`cases_count`、`execution_policy`，以及 `prepare_run()` 給的 `artifacts`。`cases` 的每一項有 `case_id`、`case` 與 `retry`；`row()` 回傳的一列和 `report_fields(row)` 收到的相同。
 - 格式用的套件由 plugin 自己宣告在 `dependencies`。
 
 ## 14. Agent 接手（選配）
@@ -742,6 +743,8 @@ def command(ctx, quick):
     run_plugin_cases(ctx, "my_plugin", ("greeting",) if quick else ())
 ```
 
+`run_plugin_cases()` 不會返回：它用第 12 節的 exit code 結束指令，寫在它後面的程式不會執行。
+
 安裝後，註冊的每個指令都是 `testpilot <指令>`。路徑模式只用與 plugin 同名的指令，而且它會取代內建的 `--case`、`--repeat` 等選項；`testpilot run <plugin>` 不受影響。不需要自己的選項就不要註冊。
 
 ## 16. 公開 API
@@ -761,9 +764,9 @@ def command(ctx, quick):
 | `case_matches_requested_ids`、`sanitize_case_id` | id 或 alias 是否符合；case id 對應的資料夾名稱 |
 | `TestbedConfig` | `topology` 的型別 |
 | `AgentTool`、`StopTakeover`、`TakeoverRequest` | Agent 接手 |
-| `IReporter`、`MarkdownReporter`、`JsonReporter`、`HtmlReporter`、`generate_reports` | 1.x 的報表類別，保留給既有程式；新的 plugin 用第 13 節 |
+| `IReporter`、`MarkdownReporter`、`JsonReporter`、`HtmlReporter`、`generate_reports` | 1.x 的報表類別，保留給既有程式；計數方式改了，見遷移指南第 5 節。新的 plugin 用第 13 節 |
 | `CliRegistrar`、`run_plugin_cases`、`get_orchestrator`、`load_registered_plugin` | 自己的 CLI 指令 |
-| `run_one_case` | 在程式裡跑一個 case：`run_one_case("my_plugin", "greeting", repo_root=root)`，回傳這個 run 的結果 |
+| `run_one_case` | 在程式裡跑一個 case：`run_one_case("my_plugin", "greeting", repo_root=root)`，回傳 mapping：`status`、`overall`、`reason` 和 `run.json` 相同，`results` 是每個 case 的一列 |
 | `Tier2Capability`、`Tier2PlanValidationError`、`Tier2RecoveryAudit`、`Tier2RecoveryContext` | 已棄用，見下 |
 
 **已棄用：**

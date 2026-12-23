@@ -16,7 +16,7 @@ Wheel SHALL 包含 skill、可以直接複製的 plugin 範本、報表 template
 - **THEN** plugin 出現在 `list-plugins`；因為還沒有操作任何目標，結果是 `FailConfig`
 
 ### Requirement: 指南與程式一致
-測試 SHALL 檢查指南的公開名稱、報表欄位、case 與 agent 設定的欄位、SDK 版本，以及版本 pin 都符合目前的 core。
+測試 SHALL 檢查指南的公開名稱、step 結果的欄位、報表欄位、SDK 版本，以及版本 pin 都符合目前的 core。
 
 #### Scenario: 新增公開名稱卻沒寫進指南
 - **WHEN** `testpilot.api.__all__` 多一個名稱而指南沒有

@@ -30,7 +30,7 @@
 - **THEN** 每列的 `{{plugin.log}}` 是該列的值
 
 ### Requirement: 其他格式由 plugin 的 reporter 產生
-`create_reporter()` 回傳 reporter 時，core SHALL 呼叫它的 `build_reports()`，不再寫 `report.md`。Reporter 失敗時 core SHALL 寫預設報表並註明。Run 被中斷、出錯，或在第一個 case 之前就停止時，MUST NOT 呼叫 reporter，core SHALL 寫自己的報表。
+`create_reporter()` 回傳 reporter 時，core SHALL 呼叫它的 `build_reports()`，不再寫 `report.md`。Reporter 失敗時 core SHALL 寫預設報表並註明。Run 被中斷、出錯，或還沒有任何 case 的結果就結束時，MUST NOT 呼叫 reporter，core SHALL 寫自己的報表。
 
 #### Scenario: Reporter 丟出例外
 - **WHEN** plugin 的 reporter 失敗

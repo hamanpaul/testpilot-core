@@ -240,7 +240,7 @@ def run(
         result.artifacts["run_abort"] = abort
 
     write_json(directory / "run.json", record)  # Ctrl-C while a report is written must not leave "running"
-    payload.update(_write_reports(plugin, result, record, rows, plugin_reporter=error is None and context is not None))
+    payload.update(_write_reports(plugin, result, record, rows, plugin_reporter=error is None and bool(rows)))
     payload.update(
         {key: record[key] for key in ("run_id", "plugin_name", "round", "status", "overall", "reason", "unfinished_case_ids")},
         plugin=plugin_name, cases_count=len(prepared.cases), results=rows, artifact_dir=str(directory),

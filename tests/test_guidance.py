@@ -10,15 +10,18 @@ import re
 import subprocess
 import sys
 import zipfile
+from dataclasses import fields
 from pathlib import Path
 from textwrap import dedent
 
 import pytest
+import yaml
 from demo import make_plugin, only_run, run
 from packaging.specifiers import SpecifierSet
 from test_core_neutrality import FORBIDDEN
 
 from testpilot import api
+from testpilot.core.run_context import CaseRunRecord
 from testpilot.reporting.result_table import ROW_FIELDS, RUN_FIELDS, fill
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +38,12 @@ REMOVED = re.findall(
     "RolePlanProviderOption RunBackend RunCapability RunHandle StubTransport TransportBase case_band_results "
     "case_d_number create_transport excel_adapter overall_case_status resolve_serialwrap_binary",
 )
+# What a 1.x reporter could read from the run and from each of its cases, and 2.0 no longer has.
+REMOVED_REPORTER_FIELDS = (
+    "fw_ver fw_ver_source dut_log_path sta_log_path timing_rows agent_trace_count run_started_monotonic "
+    "run_started_at_iso first_case_started_monotonic first_case_started_at_iso version_manifest "
+    "source_row seq_start seq_end drift dut_log_lines sta_log_lines"
+).split()
 
 
 def read(path: Path) -> str:
@@ -129,8 +138,9 @@ def test_guidance_links_resolve_in_wheel(installed):
 
 
 def test_guidance_is_domain_neutral(installed):
-    files = [path for path in packaged(installed).rglob("*") if path.is_file() and path.name != MIGRATION.name]
-    assert len(files) >= 7
+    """Every file of the wheel: core, installer, manifest, skill, and README.md as METADATA."""
+    files = [path for path in (installed / "site").glob("testpilot*/**/*") if path.is_file() and path.name != MIGRATION.name]
+    assert {"METADATA", "install.sh", "install-manifest.yaml", "SKILL.md", GUIDE.name} <= {path.name for path in files}
     assert [(path.name, match.group()) for path in files for match in FORBIDDEN.finditer(read(path))] == []
 
 
@@ -190,6 +200,25 @@ def test_guide_teaches_the_fields_core_reads(tmp_path):
     assert recorded(tmp_path / "own", captured={"partial": True}, timing=1.0) == plain
 
 
+def test_every_receipt_the_guide_names_ends_the_run(tmp_path):
+    named = re.findall(r"`(\w+: \w+)`", section(read(GUIDE), "但 core 只認得這些寫法", "。"))
+    assert len(named) == 9
+    for number, receipt in enumerate(named):
+        folder = tmp_path / str(number)
+        folder.mkdir()
+        plugin = make_plugin(folder, execute_step={"success": True, "transport_result": yaml.safe_load(receipt)})
+        assert run(plugin, folder)["status"] == "aborted", receipt
+
+
+def test_what_a_reporter_receives_is_written_down():
+    left = {field.name for field in (*fields(api.RunResult), *fields(CaseRunRecord))}
+    assert not left & set(REMOVED_REPORTER_FIELDS)
+    row = next(line for line in read(MIGRATION).splitlines() if line.startswith("| Reporter 收到的"))
+    assert [name for name in REMOVED_REPORTER_FIELDS if f"`{name}`" not in row] == []
+    listed = section(read(GUIDE), "- `RunResult` 有", "`cases` 的每一項")
+    assert set(re.findall(r"`(\w+)`", listed)) == {field.name for field in fields(api.RunResult)}
+
+
 def test_migration_guide_names_every_removed_symbol():
     assert not set(REMOVED) & set(api.__all__)
     rows = dict(re.findall(r"^\| `(\w+)`[^|]*\| (.+?) \|", read(MIGRATION), re.MULTILINE))
@@ -209,6 +238,9 @@ def test_migration_guide_names_every_removed_symbol():
     (GUIDE, "core 2.0 從不呼叫這兩個 hook。改用 `request_takeover()`"),
     (GUIDE, "要原樣傳入選到的 case"),
     (GUIDE, "會改名為 `testbed.yaml.bak`"),
+    (GUIDE, "`run_plugin_cases()` 不會返回"),
+    (MIGRATION, "`run_plugin_cases()` 執行完會返回 | 不再返回"),
+    (MIGRATION, "只依每列的 `result`（`Pass`／`Fail`）或 `diagnostic_status` 計數"),
     (MIGRATION, "Core 不再安裝 serialwrap"),
     (MIGRATION, "設定 `SERIALWRAP_BIN` 或 `PATH`"),
     (MIGRATION, "執行新版的 `install.sh`，不是 `testpilot --update`"),

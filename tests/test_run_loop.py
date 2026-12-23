@@ -387,6 +387,15 @@ def test_core_writes_the_report_of_a_run_that_broke_off(tmp_path):
     assert "- Status: interrupted" in (folder / "report.md").read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("runner", [lambda context: context.stop("bench_not_ready"), lambda context: None])
+def test_core_writes_the_report_of_a_run_without_any_result(tmp_path, runner):
+    """The migration guide tells a plugin to stop so when the bench is not ready."""
+    result = run(make_plugin(tmp_path, runner=runner, create_reporter=lambda _self: Reporter()), tmp_path)
+    folder = only_run(tmp_path)
+    assert result["overall"] == "FAIL" and "- Not run: A, B" in (folder / "report.md").read_text(encoding="utf-8")
+    assert not (folder / "report.csv").exists()
+
+
 # --- several runs on one orchestrator, and the agents
 
 

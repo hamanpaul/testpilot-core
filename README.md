@@ -6,7 +6,7 @@ TestPilot Core 是以 plugin 擴充的測試執行框架。Plugin 決定怎麼�
 
 安裝後約 4 MB，執行期只依賴 `click` 與 `pyyaml`。需要 Python 3.11 以上。
 
-> 從 0.3.x 或 SDK 1.x 升級，先看[遷移指南](docs/migration-2.0.md)。`wifi_llapi` 已移到自己的 repository。
+> 從 0.3.x 或 SDK 1.x 升級，先看[遷移指南](docs/migration-2.0.md)。
 
 ## Install
 
@@ -159,7 +159,7 @@ testpilot agent-check claude
 testpilot skill
 ```
 
-這會印出隨 wheel 安裝的 `SKILL.md` 的路徑。旁邊有範本、報表 template 與指南，只裝了 wheel 也夠用。在 repository 裡是同一份內容：
+這會印出隨 wheel 安裝的 `SKILL.md` 的路徑。旁邊有範本、報表 template 與指南，只裝了 wheel 也夠用。在 repository 裡是同一份內容，但沒有 `references/`；`SKILL.md` 連到的兩份指南在 `docs/`：
 
 - [SKILL.md](skills/testpilot-plugin-authoring/SKILL.md)：決策與必守規則
 - [Plugin 開發指南](docs/plugin-dev-guide.md)：每個 hook、報表、重複執行與 agent 接手，附可執行的範例

@@ -21,6 +21,7 @@
 - [x] 3.2 加入 `test-mapping.json`：0.3.x 的每個測試現在由什麼取代；測試本體沒改、但共用資料有改的，列在 `shared_data_changed`
 - [x] 3.3 更新 README 的 CLI 說明區塊與 `changelog.d/`
 - [ ] 3.4 在副本上 archive 這個 change，再正式 archive
+- [ ] 3.5 發佈前把 `CHANGELOG.md` 的 `[Unreleased]` 與 1.0.0 之前的五個 fragment（59、61、64、pluginbase、ssh）移到 `[0.4.0]`，再 collate 成 1.0.0
 
 ## 4. 需要 owner
 
