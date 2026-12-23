@@ -127,7 +127,10 @@ def test_git_states_are_told_apart(demo):
     assert state() == ({"state": "not_in_git"}, ["plugin: not_in_git"])
     git(demo.package.parent, "init")
     assert state() == ({"state": "untracked"}, ["plugin: untracked"])
+    beside = demo.package.parent / "notes.txt"
+    beside.touch()
     commit(demo.package.parent)
+    beside.write_text("not a file of the plugin")
     committed, reasons = state()
     assert (committed["state"], len(committed["commit"]), reasons) == ("committed", 40, [])
     (demo.package / "plugin.py").write_text(PLUGIN + "\n")
@@ -149,16 +152,29 @@ def test_edited_installed_file_is_listed(demo):
     assert edited["source_fixed"] is False
 
 
-def test_edit_during_the_run_is_reported(demo):
+def test_an_editable_installation_is_judged_by_git_and_not_by_the_wheel(demo):
+    wheel = installed(demo.package.parent, "demo/plugin.py")
+    (demo.package.parent / "demo-0.1.0.dist-info" / "direct_url.json").write_text('{"dir_info": {"editable": true}}')
+    commit(demo.package.parent)
+    plugin = demo(distribution=wheel)["plugin"]
+    assert (plugin["install"], plugin["git"]["state"], "record_mismatch" in plugin) == ("editable", "committed", False)
+
+
+@pytest.mark.parametrize("name, edit", [
+    ("plugin.py", lambda path: path.write_text(PLUGIN + "# during the run\n")), ("new.py", Path.touch), ("old.py", Path.unlink),
+])
+def test_edit_during_the_run_is_reported(demo, name, edit):
+    (demo.package / "old.py").touch()
+
     def edits_itself(plugin):
         def setup_env(case, topology):
-            (demo.package / "plugin.py").write_text(PLUGIN + "# during the run\n")
+            edit(demo.package / name)
             return True
 
         plugin.setup_env = setup_env
 
     record = demo(edits_itself)
-    assert record["plugin"]["changed_during_run"] == ["plugin.py"]
+    assert record["plugin"]["changed_during_run"] == [name]
     assert "plugin: changed during the run" in record["reasons"]
 
 
@@ -168,7 +184,8 @@ def test_plugin_without_new_hooks_gets_a_record(demo):
     assert demo()["plugin"]["files"] == 2
 
 
-def test_record_holds_no_absolute_path_or_account(demo, tmp_path):
+def test_record_holds_no_absolute_path_or_account(demo, tmp_path, monkeypatch):
+    monkeypatch.setenv("LOGNAME", "some-account")  # a real name can be a word of the record, such as "demo"
     text = demo()["text"]
     for private in (str(tmp_path), str(Path.home()), str(Path(provenance.__file__).parent), getpass.getuser()):
         assert private not in text

@@ -52,11 +52,11 @@ ENCRYPTED_HELLO = struct.pack(">HH", 0xFE0D, 4) + b"abcd"
 
 @pytest.fixture
 def proxy(tmp_path, monkeypatch):
-    """An Egress for ok.example. The far end is a local server that repeats what it gets."""
+    """An Egress for ok.example. The far end is a local server that answers in capitals."""
     server = socket.create_server(("127.0.0.1", 0))
     dialed = []
 
-    def repeat():
+    def answer():
         while True:
             try:
                 peer, _ = server.accept()
@@ -64,13 +64,13 @@ def proxy(tmp_path, monkeypatch):
                 return
             with peer:
                 while data := peer.recv(65536):
-                    peer.sendall(data)
+                    peer.sendall(data.upper())
 
     def dial(host):
         dialed.append(host)
         return socket.create_connection(server.getsockname())
 
-    threading.Thread(target=repeat, daemon=True).start()
+    threading.Thread(target=answer, daemon=True).start()
     monkeypatch.setattr(egress, "dial", dial)
     running = Egress(str(tmp_path / "e"), ("ok.example",))
     running.dialed, clients = dialed, []
@@ -117,9 +117,9 @@ def test_the_listed_host_is_connected_in_both_directions(proxy):
     hello = client_hello("ok.example")
     for part in (hello[:3], hello[3:100], hello[100:]):  # a record can come in pieces
         client.sendall(part)
-    assert received(client, len(hello)) == hello
+    assert received(client, len(hello)) == hello.upper()
     client.sendall(b"more")
-    assert received(client, 4) == b"more"
+    assert received(client, 4) == b"MORE"
     assert proxy.dialed == ["ok.example"]
     assert proxy.log == [{"host": "ok.example", "allowed": True}]
 

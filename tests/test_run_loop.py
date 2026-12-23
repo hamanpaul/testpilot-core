@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import signal
 from datetime import date
 from types import SimpleNamespace
 
 import pytest
 
-from testpilot.api import OutcomeUnknown, PreparedRun, TakeoverRequest
+from testpilot.api import OutcomeUnknown, PreparedRun, TakeoverRequest, fail
 from testpilot.core import provenance, run_loop
 from testpilot.core.orchestrator import Orchestrator
 from testpilot.core.results import CaseSelectionError, PluginContractError
@@ -85,7 +86,7 @@ def test_a_run_without_hardware_executes_traces_and_reports_every_case(tmp_path)
     folder = only_run(tmp_path)
     assert [path.name for path in sorted((folder / "agent_trace").iterdir())] == ["A.json", "B.json"]
     report = (folder / "report.md").read_text(encoding="utf-8")
-    assert "| A | 0.0 s | 1 | Pass | — |\n| B | 0.0 s | 1 | Pass | — |" in report
+    assert "| A | 0.0 s | 1 | Pass | — |\n| B | 0.0 s | 1 | Pass | — |" in re.sub(r"\d+\.\d s", "0.0 s", report)
 
 
 # --- selection
@@ -182,8 +183,9 @@ def test_artifacts_that_are_no_mapping_stop_the_run_before_any_case(tmp_path):
 
 def test_a_refused_testbed_is_recorded_and_its_text_is_not(tmp_path, caplog):
     plugin = make_plugin(tmp_path, bind_testbed_config=raises(ValueError(SECRET)))
-    result = run(plugin, tmp_path)
+    result = run(plugin, tmp_path, ["A", "B"])
     assert (result["status"], result["reason"], plugin.calls) == ("aborted", "testbed_config_binding_failed", [])
+    assert (result["run_abort"]["requested_case_count"], result["run_abort"]["unexecuted_case_ids"]) == (2, ["A", "B"])
     record = record_of(tmp_path)
     assert record["provenance"]["plugin"]["sha256"] and "path" in record["testbed"]
     assert "refused the testbed" in caplog.text and SECRET not in caplog.text
@@ -376,6 +378,18 @@ def test_a_plugin_reporter_replaces_the_core_report(tmp_path):
     folder = only_run(tmp_path)
     assert result["plugin_report"] == "report.csv" and "report" not in record_of(tmp_path)
     assert (folder / "report.csv").is_file() and not (folder / "report.md").exists()
+
+
+def test_a_plugin_reporter_is_told_how_the_round_ended(tmp_path):
+    told = []
+    plugin = make_plugin(
+        tmp_path, create_reporter=lambda _self: SimpleNamespace(build_reports=told.append), version="1.2.3",
+        prepare_run=lambda self, _ids: PreparedRun(cases=self.discover_cases(), artifacts={"bench": "b1"}),
+        setup_env=lambda c, _topology: not told or fail(c, "FailEnv", "no bench", abort_run=True),
+    )
+    run(plugin, tmp_path, repeat=2)
+    assert [(each.round, each.status, each.cases_count, len(each.cases)) for each in told] == [(1, "ok", 2, 2), (2, "aborted", 2, 1)]
+    assert (told[1].plugin_version, told[1].artifacts["bench"]) == ("1.2.3", "b1")
 
 
 def test_core_writes_the_report_of_a_run_that_broke_off(tmp_path):

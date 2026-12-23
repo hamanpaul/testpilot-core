@@ -57,6 +57,9 @@ class Bench:
     def audit(self, case_id="A"):
         return json.loads((only_run(self.root) / "agent_takeover" / f"{case_id}.json").read_text())
 
+    def recovered(self):
+        return self.result["tier2_remediation"]["agent_recovered_case_ids"]
+
     def report(self):
         return next(only_run(self.root).glob("*.md")).read_text()
 
@@ -94,6 +97,15 @@ def test_repaired_environment_continues_the_same_attempt(bench, broken, before):
     audit = board.audit()
     assert (audit["cli"], audit["end_reason"], [call["tool"] for call in audit["tool_calls"]]) == ("fake", "done", ["fix"])
     assert "A (done)" in board.report()
+    assert board.recovered() == ["A"]
+
+
+def test_no_agent_starts_on_a_bench_that_is_ready(bench):
+    board = bench(cases="AB")
+    board.up = True
+    board.run()
+    assert [outcome(row) for row in board.rows] == [("Pass", "", "")] * 2
+    assert (board.failures, board.agent.launches) == ([], 0)
 
 
 def test_a_claim_without_verify_does_not_continue(bench):
@@ -106,8 +118,10 @@ def test_a_claim_without_verify_does_not_continue(bench):
 
 def test_a_plugin_cannot_turn_a_failed_repair_into_its_own_verdict(bench):
     board = bench()
-    board.plugin.__class__.verify_env = lambda _self, runtime_case, topology: fail(runtime_case, "FailConfig", "port down")
+    board.plugin.__class__.verify_env = lambda _self, runtime_case, topology: fail(
+        runtime_case, "FailConfig", "port down", reason_code="port_down")
     assert outcome(board.run()) == ("Fail", "FailEnv", "done")
+    assert (board.failures[0]["comment"], board.failures[0]["reason_code"]) == ("port down", "port_down")
 
 
 def give_up(_arguments):
@@ -128,7 +142,7 @@ def test_every_bad_end_is_fail_env_and_leaves_no_process(bench, code, fix, end_r
     assert outcome(row) == ("Fail", "FailEnv", end_reason)
     assert row["comment"] == f"agent take-over ended: {end_reason}"
     assert board.calls.startswith("setup:A verify:A ask:A teardown:A setup:B")
-    assert (board.run_json["status"], board.audit()["survivors"]) == ("ok", [])
+    assert (board.run_json["status"], board.audit()["survivors"], board.recovered()) == ("ok", [], [])
 
 
 def test_an_agent_that_cannot_start_is_told_apart_from_one_that_answers_badly(bench):

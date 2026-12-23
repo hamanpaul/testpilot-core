@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from tests import test_installer
 from tests.test_installer import _run_installer, _write_stub, fake_home, gh_log, stubs, uv_log  # noqa: F401
 from tests.test_installer_swap import (  # noqa: F401
     MANIFEST,
@@ -173,6 +174,53 @@ def test_a_manifest_form_the_installer_cannot_read_is_refused(fake_home, stubs, 
     assert _downloads(gh_log) == []
 
 
+def test_only_the_plugins_that_were_asked_for_are_installed(fake_home, stubs, gh_log, tmp_path) -> None:  # noqa: F811
+    (tmp_path / "m.yaml").write_text(
+        FORK + "plugins:\n- name: pa\n  repo: x/pa\n- name: pab\n  repo: x/pab\n", encoding="utf-8")
+    env = {"TESTPILOT_MANIFEST": str(tmp_path / "m.yaml"), "STUB_PLUGIN_API": "1.1"}
+    assert _run_installer(fake_home, stubs, env, ["--plugins", "pab"]).returncode == 0
+    assert _downloads(gh_log) == ["v1.0.0 someone/fork", "v9.9.9 x/pab"]
+    part = _run_installer(fake_home, stubs, env, ["--plugins", "p"])
+    assert "Plugin p is not in the install manifest. Nothing was changed." in part.stderr
+
+
+def test_the_manifest_comes_from_the_ref_or_nothing_is_installed(fake_home, stubs, share, gh_log) -> None:  # noqa: F811
+    _write_stub(stubs / "gh", f'#!/bin/sh\necho "$GH_TOKEN $*" >> "{gh_log}"\nexit 1\n')
+    result = _run_installer(fake_home, stubs, {
+        "TESTPILOT_MANIFEST": "", "TESTPILOT_REF": "v9.9.9", "GH_TOKEN": "other", "TESTPILOT_INSTALL_TOKEN": "own"})
+    assert "Failed to fetch install-manifest.yaml" in result.stderr
+    (asked,) = gh_log.read_text(encoding="utf-8").splitlines()
+    assert asked.startswith("own api repos/hamanpaul/testpilot-core/contents/install-manifest.yaml?ref=v9.9.9 ")
+    assert not (share / ".venv").exists()
+
+
+def test_the_folders_can_be_chosen_and_the_command_keeps_its_arguments(fake_home, stubs, tmp_path) -> None:  # noqa: F811
+    own = {f"TESTPILOT_{name}": str(tmp_path / name) for name in ("HOME", "BIN_DIR", "SKILLS_DIR")}
+    assert _run_installer(fake_home, stubs, own).returncode == 0
+    assert list(fake_home.iterdir()) == []
+    _write_stub(tmp_path / "HOME" / ".venv" / "bin" / "testpilot", "#!/bin/sh\necho $#\n")
+    done = subprocess.run([tmp_path / "BIN_DIR" / "testpilot", "run", "a b"], capture_output=True, text=True, check=True)
+    assert done.stdout == "2\n"
+
+
+@pytest.mark.parametrize("old, new, said", [
+    ("", "", "Bundle checksum verification FAILED"),
+    ("-cp", "-cp9", "Python version mismatch"),
+    ("linux-", "linux-not_", "Architecture mismatch"),
+])
+def test_a_bundle_that_does_not_fit_changes_nothing(fake_home, stubs, share, tmp_path, old, new, said) -> None:  # noqa: F811
+    """*said* is the guard's own text: parts of it are also in other messages and in the name of the bundle."""
+    marker = _old_environment(share / ".venv")
+    _write_stub(stubs / "python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    built, sums = test_installer.TestOfflineInstall()._make_bundle(tmp_path)
+    bundle = built.rename(built.with_name(built.name.replace(old, new)))
+    digest = sums.read_text(encoding="utf-8").split()[0] if old else "0" * 64
+    Path(f"{bundle}.SHA256SUMS").write_text(f"{digest}  {bundle.name}\n", encoding="utf-8")
+    result = _run_installer(fake_home, stubs, extra_args=["--offline", str(bundle)])
+    assert result.returncode != 0 and said in result.stderr
+    assert marker.exists()
+
+
 def _wheel(folder: Path, name: str, version: str, files: dict[str, str], needs: str = "") -> None:
     info = f"{name}-{version}.dist-info"
     content = {
@@ -243,6 +291,10 @@ def test_a_bundle_without_a_plugin_that_was_asked_for_is_not_built(tmp_path) -> 
     result, downloads = _build_bundle(tmp_path, FORK + BLOCK_FORMS[0], "--plugins", "pa,nope@1.0")
     assert "Plugin nope is not in the install manifest. Bundle NOT produced." in result.stderr
     assert downloads == []
+
+
+def test_the_bundle_holds_only_the_plugins_that_were_asked_for(tmp_path) -> None:
+    assert _build_bundle(tmp_path, FORK + BLOCK_FORMS[0], "--plugins", "pa")[1] == LISTED[:2]
 
 
 def test_a_release_is_never_marked_latest() -> None:
