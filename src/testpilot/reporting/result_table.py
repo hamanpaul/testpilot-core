@@ -61,7 +61,7 @@ def _run_values(run: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> di
     counts = run.get("round_counts") or {}
     values["rounds"] = f"{sum(counts.values())} ({', '.join(f'{n} {kind}' for kind, n in counts.items())})"
     values["not_run"] = ", ".join(run.get("unfinished_case_ids") or [])
-    values["agent_cases"] = ", ".join(f"{row['case_id']} ({row['agent']})" for row in rows if row.get("agent"))
+    values["agent_cases"] = ", ".join(f"{row['case_id']} ({row['agent']})" for row in rows if row.get("agent") not in (None, "", "refused"))
     return values
 
 

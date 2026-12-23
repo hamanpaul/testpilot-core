@@ -17,11 +17,12 @@ HOME = "/home/agent"
 PROXY = "http://127.0.0.1:3128"
 TMPFS = {"/tmp": 1 << 30, "/run": 1 << 26, HOME: 1 << 30}
 MOUNTS = frozenset(
-    {"/", "/usr", "/proc", "/dev", "/dev/pts", *TMPFS, "/etc/ssl", "/etc/passwd", "/etc/group", "/etc/hosts",
+    {"/", "/usr", "/proc", "/dev", "/dev/pts", "/dev/shm", *TMPFS, "/etc/ssl", "/etc/passwd", "/etc/group", "/etc/hosts",
      "/etc/nsswitch.conf", "/agent/inside.py", "/agent/io"}
     | {f"/dev/{name}" for name in ("null", "zero", "full", "random", "urandom", "tty")}
 )
-_SYSCALLS = {"x86_64": (0xC000003E, 41, 53), "aarch64": (0xC00000B7, 198, 199)}
+# audit arch, socket, socketpair, add_key (request_key and keyctl follow it)
+_SYSCALLS = {"x86_64": (0xC000003E, 41, 53, 248), "aarch64": (0xC00000B7, 198, 199, 217)}
 
 
 class Refused(RuntimeError):
@@ -63,15 +64,16 @@ def seccomp_filter() -> bytes:
 
     A network namespace does not cover AF_VSOCK, so the family has to be refused here.
     """
-    arch, nr_socket, nr_socketpair = _SYSCALLS[platform.machine()]
+    arch, nr_socket, nr_socketpair, nr_add_key = _SYSCALLS[platform.machine()]
     load, equal, at_least, end = 0x20, 0x15, 0x35, 0x06
     allow, errno_97, kill = 0x7FFF0000, 0x00050000 | 97, 0x80000000
     # (code, jump if true, jump if false, value); jumps are absolute line numbers.
     lines = [
-        (load, 0, 0, 4), (equal, 2, 12, arch),
-        (load, 0, 0, 0), (at_least, 12, 4, 0x40000000), (equal, 14, 5, 425),
-        (equal, 7, 6, nr_socket), (equal, 7, 13, nr_socketpair),
-        (load, 0, 0, 16), (equal, 13, 9, 1), (equal, 13, 10, 2), (equal, 13, 11, 10), (equal, 13, 14, 16),
+        (load, 0, 0, 4), (equal, 2, 14, arch),
+        (load, 0, 0, 0), (at_least, 14, 4, 0x40000000), (equal, 16, 5, 425),
+        (at_least, 6, 7, nr_add_key), (at_least, 7, 16, nr_add_key + 3),
+        (equal, 9, 8, nr_socket), (equal, 9, 15, nr_socketpair),
+        (load, 0, 0, 16), (equal, 15, 11, 1), (equal, 15, 12, 2), (equal, 15, 13, 10), (equal, 15, 16, 16),
         (end, 0, 0, kill), (end, 0, 0, allow), (end, 0, 0, errno_97),
     ]
     return b"".join(
@@ -103,7 +105,7 @@ def build_argv(launch: Launch, io_dir: Path, status_fd: int, fds: list[int]) -> 
             argv += ["--symlink", f"usr/{name}", f"/{name}"]
         elif os.path.isdir(f"/{name}"):
             argv += ["--ro-bind", f"/{name}", f"/{name}"]
-    argv += ["--proc", "/proc", "--dev", "/dev"]
+    argv += ["--proc", "/proc", "--dev", "/dev", "--size", str(1 << 26), "--tmpfs", "/dev/shm", "--remount-ro", "/dev"]
     for path, size in TMPFS.items():
         argv += ["--size", str(size), "--tmpfs", path]
     argv += ["--dir", "/work", "--ro-bind-try", "/etc/ssl", "/etc/ssl"]
@@ -116,7 +118,7 @@ def build_argv(launch: Launch, io_dir: Path, status_fd: int, fds: list[int]) -> 
         **launch.files,
     }.items():
         argv += data(path, text.encode())
-    argv += ["--ro-bind", str(INSIDE), "/agent/inside.py", "--bind", str(io_dir), "/agent/io"]
+    argv += ["--ro-bind", str(INSIDE), "/agent/inside.py", "--ro-bind", str(io_dir), "/agent/io"]
     for source, target in launch.read_only:
         argv += ["--ro-bind", source, target]
     for name, value in environment(launch.env).items():

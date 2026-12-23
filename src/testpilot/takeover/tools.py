@@ -11,9 +11,11 @@ import threading
 import time
 from typing import Any
 
+from testpilot.core.cleanup_result import has_unknown_transport_outcome, project_transport_evidence
 from testpilot.core.results import OutcomeUnknown
 
 MAX_TEXT = 65_536
+MAX_LINE = 1_000_000
 
 
 class StopTakeover(Exception):
@@ -72,13 +74,16 @@ class ToolServer:
                 threading.Thread(target=self._serve, args=(client,), daemon=True).start()
 
     def _serve(self, client: socket.socket) -> None:
-        with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
-            for line in client.makefile("rb"):
-                message = json.loads(line)
-                if "id" not in message:
-                    continue
-                answer = {"jsonrpc": "2.0", "id": message["id"], "result": self._answer(message)}
-                client.sendall(json.dumps(answer).encode() + b"\n")
+        """Answer line by line; a line that is too long or no request ends the connection."""
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            with client, client.makefile("rb") as stream:
+                while (line := stream.readline(MAX_LINE)).endswith(b"\n"):
+                    message = json.loads(line)
+                    if "id" not in message:
+                        continue
+                    answer = {"jsonrpc": "2.0", "id": message["id"], "result": self._answer(message)}
+                    client.sendall(json.dumps(answer).encode() + b"\n")
+        self._clients.discard(client)
 
     def _answer(self, message: dict[str, Any]) -> dict[str, Any]:
         method, params = message.get("method"), message.get("params") or {}
@@ -101,6 +106,8 @@ class ToolServer:
         with self._turn:
             if self._closed or self.stop_reason:
                 return "the take-over has ended", False
+            if type(arguments) is not dict:
+                return "arguments must be an object", False
             if name not in self._tools:
                 return f"no such tool: {name[:80]}", False
             if len(self.log) >= self._max_calls:
@@ -116,6 +123,8 @@ class ToolServer:
             except OutcomeUnknown as exc:
                 self.stop_reason, self.unknown = "outcome_unknown", str(exc) or "an agent command"
             except Exception as exc:
+                if has_unknown_transport_outcome(project_transport_evidence(exc)):
+                    self.stop_reason, self.unknown = "outcome_unknown", type(exc).__name__
                 text = f"tool failed: {type(exc).__name__}"
             entry.update(ok=ok, seconds=round(time.monotonic() - begin, 3), output_chars=len(text))
             return text, ok

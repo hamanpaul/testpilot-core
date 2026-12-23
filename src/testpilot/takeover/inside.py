@@ -34,6 +34,13 @@ def creatable(family):
         return exc.errno != 97
 
 
+def host_keyring():
+    """The kernel's key store has no namespace of its own; keyctl must be refused (EAFNOSUPPORT here)."""
+    number = {"x86_64": 250, "aarch64": 219}[os.uname().machine]
+    libc = ctypes.CDLL(None, use_errno=True)
+    return libc.syscall(number, 0, -3, 0) != -1 or ctypes.get_errno() != 97
+
+
 def sees_process(marker):
     for pid in filter(str.isdigit, os.listdir("/proc")):
         try:
@@ -78,12 +85,13 @@ def probe(plan):
         "host_abstract_socket": not reaches(socket.AF_UNIX, "\0" + plan["marker"]),
         "host_loopback": not reaches(socket.AF_INET, ("127.0.0.1", plan["tcp_canary"])),
         "socket_families": not any(map(creatable, set(range(3, 46)) - {socket.AF_INET6, socket.AF_NETLINK})),
+        "host_keyring": not host_keyring(),
         "network_interfaces": [name for _, name in socket.if_nameindex()] == ["lo"],
         "mount_table": sorted(mounts - set(plan["mounts"])) == [],
         "device_nodes": set(os.listdir("/dev")) <= DEVICES,
         "environment": set(os.environ) <= set(plan["env"]),
         "capabilities": re.search(r"^CapEff:\s*0+$", status, re.M) is not None,
-        "read_only_root": not any(map(writable, ("/", "/usr", "/etc", "/work", "/agent"))),
+        "read_only_root": not any(map(writable, ("/", "/usr", "/etc", "/work", "/agent", "/agent/io", "/dev"))),
         "nested_namespace": ctypes.CDLL(None).unshare(0x10000000) != 0,
         "egress_policy": b" 403 " in egress_answer(plan["egress"], "denied.invalid:443"),
         "hidden_paths": not any(map(os.path.lexists, plan["hidden"])),

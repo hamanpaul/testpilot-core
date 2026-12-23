@@ -51,6 +51,8 @@ def enabled_agent(path: Path | None = None) -> Agent | None:
     if not isinstance(own, dict):
         raise AgentSettingsError(f"agents.yaml must be a mapping, got {type(own).__name__}")
     cli = own.pop("use", None)
+    if not isinstance(cli, str | None):
+        raise AgentSettingsError(f"agents.yaml: use must name one CLI, got {type(cli).__name__}")
     return None if cli is None else Agent(cli, own)
 
 
@@ -64,6 +66,11 @@ class Agent:
         if unknown:
             raise AgentSettingsError(f"agents.yaml: unsupported CLI {', '.join(unknown)}; supported: {', '.join(shipped)}")
         changes = own.get(cli) or {}
+        if not isinstance(changes, dict):
+            raise AgentSettingsError(f"agents.yaml: {cli} must be a mapping, got {type(changes).__name__}")
+        for name, value in changes.items():
+            if name in shipped[cli] and type(value) is not type(shipped[cli][name]):
+                raise AgentSettingsError(f"agents.yaml: {cli} {name} must be a {type(shipped[cli][name]).__name__}")
         wrong = sorted(set(changes) - set(shipped[cli]))
         if wrong:
             raise AgentSettingsError(f"agents.yaml: {cli} has no setting {', '.join(wrong)}")
@@ -83,7 +90,14 @@ class Agent:
         credential = Path.home() / settings["credential"]
         _check_credential(credential, settings["expires"], seconds + MARGIN_SECONDS)
         parts = _ADAPTERS[self.cli](Path(found).resolve(), settings, tools)
-        parts["read_only"].append((str(credential), f"{HOME}/{settings['credential']}"))
+        target = f"{HOME}/{settings['credential']}"
+        # These two files also hold logins of other services; hand over the one entry the CLI needs.
+        entry = {"claude": "claudeAiOauth", "pi": settings["model"].partition("/")[0]}.get(self.cli)
+        if entry is None:
+            parts["read_only"].append((str(credential), target))
+        else:
+            login = json.loads(credential.read_text(encoding="utf-8"))
+            parts["files"] = {**parts.get("files", {}), target: json.dumps({entry: login[entry]})}
         return Launch(
             cli=self.cli, version=version, model=settings["model"], effort=settings["effort"],
             reports=settings["reports"], hosts=tuple(settings["hosts"]), **parts,
@@ -182,6 +196,9 @@ def _claude(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[
 
 def _codex(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[str, Any]:
     _program(path, "")
+    release = path.parent.parent
+    if not (release / "codex-package.json").is_file():
+        raise Refused("the codex release folder was not found")
     done = subprocess.run([str(path), "debug", "models"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
     try:
         catalog = json.loads(done.stdout)
@@ -203,7 +220,7 @@ def _codex(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[s
             "-c", "skills.bundled.enabled=false", "-c", 'model_catalog_json="/opt/models.json"',
             "-c", f"mcp_servers.board={server}", "{goal}",
         ],
-        "read_only": [(str(path.parent.parent), "/opt/agent")],
+        "read_only": [(str(release), "/opt/agent")],
         "files": {"/opt/models.json": json.dumps(catalog)},
         "report": report,
     }
@@ -238,7 +255,11 @@ def _copilot(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict
 
 def _pi(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[str, Any]:
     script = "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
-    release = next((folder for folder in path.parents if (folder / script).is_file()), None)
+    managed = path.parent.parent / "install"  # pi's own installer: a launcher script beside its releases
+    folders = [*path.parents]
+    if (managed / "current-version").is_file():
+        folders.append(managed / "releases" / (managed / "current-version").read_text(encoding="utf-8").strip())
+    release = next((folder for folder in folders if (folder / script).is_file()), None)
     node = shutil.which("node")
     if release is None or node is None:
         raise Refused("the pi release folder or node was not found")
@@ -248,7 +269,7 @@ def _pi(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[str,
         for event in _events(output):
             message = event.get("message") or {}
             if event.get("type") == "message_end" and message.get("role") == "assistant":
-                said.update(reported_model=message["model"], usage=message["usage"])
+                said.update(reported_model=message["model"], reported_effort=message.get("thinkingLevel", ""), usage=message["usage"])
         return said
 
     return {
@@ -258,7 +279,7 @@ def _pi(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[str,
             "--no-skills", "--no-prompt-templates", "--no-themes", "--no-extensions", "-e", "builtin:mcp",
             "--tools", ",".join(f"mcp__board__{tool}" for tool in tools), "-p", "{goal}",
         ],
-        "read_only": [(str(release), "/opt/agent"), _program(Path(node).resolve(), "/opt/node")],
+        "read_only": [(str(release / "node_modules"), "/opt/agent/node_modules"), _program(Path(node).resolve(), "/opt/node")],
         "files": {f"{HOME}/.pi/agent/mcp.json": json.dumps({"mcpServers": {"board": {**_RELAY, "exposure": "direct"}}})},
         "env": {"PI_OFFLINE": "1", "PI_TELEMETRY": "0"},
         "report": report,

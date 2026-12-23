@@ -29,6 +29,36 @@ def dial(host: str) -> socket.socket:
     raise last
 
 
+def _hello(client: socket.socket) -> tuple[bytes, str]:
+    """Read the first TLS record. Return it with the host it names, "" when it hides or omits the name."""
+    data = b""
+    while len(data) < 5 or len(data) < 5 + int.from_bytes(data[3:5], "big"):
+        chunk = client.recv(65536)
+        if not chunk:
+            return data, ""
+        data += chunk
+    at, names = 43, []
+    try:
+        if data[0] != 22 or data[5] != 1:  # a handshake record that holds a ClientHello
+            return data, ""
+        for size in (1, 2, 1):  # session id, cipher suites, compression methods
+            at += size + int.from_bytes(data[at:at + size], "big")
+        at += 2
+        end = at + int.from_bytes(data[at - 2:at], "big")
+        if end != 5 + int.from_bytes(data[3:5], "big"):  # the rest of the hello would follow unseen
+            return data, ""
+        while at < end:
+            kind, size = int.from_bytes(data[at:at + 2], "big"), int.from_bytes(data[at + 2:at + 4], "big")
+            if kind == 0xFE0D:  # encrypted ClientHello: the real name is inside
+                return data, ""
+            if kind == 0:
+                names.append(data[at + 9:at + 4 + size].decode("ascii"))
+            at += 4 + size
+    except (IndexError, ValueError):
+        return data, ""
+    return data, names[0] if len(names) == 1 else ""
+
+
 class Egress:
     """Runs in core's own process, so it cannot outlive core."""
 
@@ -71,6 +101,11 @@ class Egress:
                 return
             self._open.add(upstream)
             client.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+            first, name = _hello(client)
+            if name != host:  # a shared edge would serve another site under that name
+                self.log.append({"host": f"TLS name {name[:190]!r}", "allowed": False})
+                return
+            upstream.sendall(first)
             while True:
                 for source in select.select([client, upstream], [], [])[0]:
                     data = source.recv(65536)

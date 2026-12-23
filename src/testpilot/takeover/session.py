@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 import contextlib
 from dataclasses import dataclass
 import json
+import logging
 import os
 from pathlib import Path
 import secrets
@@ -24,6 +25,8 @@ from testpilot.takeover import sandbox
 from testpilot.takeover.egress import Egress
 from testpilot.takeover.sandbox import Launch, Refused
 from testpilot.takeover.tools import AgentTool, ToolServer
+
+log = logging.getLogger(__name__)
 
 MAX_OUTPUT = 2_000_000
 START_SECONDS, PROBE_SECONDS, END_SECONDS = 10, 20, 10
@@ -64,6 +67,7 @@ def run_session(request: TakeoverRequest, agent: Any, audit_file: Path, **option
     audit: dict[str, Any] = {
         "cli": agent.cli, "version": "", "model": "", "effort": "", "end_reason": "refused", "detail": "",
         "seconds": 0.0, "probes": {}, "survivors": [], "egress": [], "tool_calls": [], "reported_model": "",
+        "reported_effort": "",
         "other_tools": [], "usage": "unavailable",
     }
     try:
@@ -73,16 +77,30 @@ def run_session(request: TakeoverRequest, agent: Any, audit_file: Path, **option
             _supervise(request, launch, audit, output, started, cleanup)
         with contextlib.suppress(Exception):
             audit.update(launch.report(bytes(output)))
-        if audit["other_tools"]:
+        if audit["end_reason"] == "outcome_unknown":
+            pass  # final, whatever the CLI printed
+        elif audit["other_tools"]:
             audit.update(end_reason="agent_error", detail=f"the CLI offered other tools: {', '.join(audit['other_tools'])}")
         elif not audit["reported_model"].startswith(launch.reports) and audit["end_reason"] == "done":
             said = audit["reported_model"] or "nothing"
             audit.update(end_reason="agent_error", detail=f"asked for model {launch.model}, the CLI reported {said}")
+        elif audit["reported_effort"] not in ("", launch.effort) and audit["end_reason"] == "done":
+            audit.update(end_reason="agent_error", detail=f"asked for effort {launch.effort}, the CLI used {audit['reported_effort']}")
     except Refused as exc:
         audit["detail"] = str(exc)
+    except BaseException as exc:
+        if audit["end_reason"] != "outcome_unknown":  # that one is final, also after Ctrl-C
+            if not isinstance(exc, Exception):
+                raise
+            audit.update(
+                end_reason="refused" if audit["end_reason"] == "refused" else "agent_error", detail=type(exc).__name__
+            )
     finally:
         audit["seconds"] = round(time.monotonic() - started, 2)
-        write_json(audit_file, audit)
+        try:
+            write_json(audit_file, audit)
+        except Exception as exc:  # a full disk must not change how the session ended
+            log.error("no audit record of the take-over: %s", type(exc).__name__)
     return TakeoverResult(audit["end_reason"], audit)
 
 
@@ -140,7 +158,9 @@ def _supervise(
         audit["end_reason"] = _watch(process, server, output, started + request.seconds)
     finally:
         # 1 refuse new calls, 2 kill the sandbox and prove it is empty, 3 wait for the call in flight.
+        ended = audit["end_reason"]
         if server is not None:
+            audit.update(end_reason="outcome_unknown", detail="interrupted before the agent was proven gone")
             server.refuse()
         audit["survivors"] = _kill(process, inside)
         running = server is not None and not server.wait(request.call_seconds)
@@ -150,6 +170,8 @@ def _supervise(
             audit["detail"] = unknown or (
                 "agent processes are still running" if audit["survivors"] else "an agent command is still running"
             )
+        else:  # a tool may have given up after the CLI had ended by itself
+            audit.update(end_reason=server.stop_reason if ended == "done" and server.stop_reason else ended, detail="")
 
 
 def _start(launch: Launch, io: Path, cleanup: contextlib.ExitStack) -> tuple[Any, Any, dict[str, int]]:
