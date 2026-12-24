@@ -104,7 +104,7 @@ class Agent:
     def launch(self, tools: Sequence[str], seconds: float, *, qualified_only: bool = True) -> Launch:
         """Build the command line, or refuse. Nothing has been started for the agent yet."""
         settings = self.settings
-        found = shutil.which(self.cli)
+        found = _find(self.cli)
         if found is None:
             raise Refused(f"{self.cli} is not installed")
         version = _version(found)
@@ -151,6 +151,21 @@ def check(cli: str, audit_file: Path) -> tuple[TakeoverResult, bool]:
     return result, result.completed and seen == [code]
 
 
+def _find(cli: str) -> str | None:
+    """The first on PATH that can run alone, else the first: the operator's wrapper may lie before the program."""
+    found = [program for folder in os.get_exec_path() if (program := shutil.which(cli, path=folder))]
+    for program in found:
+        path = Path(program).resolve()
+        if _is_elf(path) or (path.parent / _COPILOT_PROGRAM).is_file():
+            return program
+    return found[0] if found else None
+
+
+def _is_elf(path: Path) -> bool:
+    with path.open("rb") as stream:
+        return stream.read(4) == b"\x7fELF"
+
+
 def _version(program: str) -> str:
     done = subprocess.run([program, "--version"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
     match = re.search(r"\d+\.\d+\.\d+", done.stdout)
@@ -168,6 +183,8 @@ def _check_credential(path: Path, field: str, seconds: float) -> None:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
         for key in field.split("."):
+            if value.get("type") == "api_key":  # pi; such a key has no end
+                return
             value = value[key]
         if isinstance(value, str) and value[:1].isdigit():
             value = datetime.fromisoformat(value).timestamp()
@@ -182,9 +199,8 @@ def _check_credential(path: Path, field: str, seconds: float) -> None:
 
 
 def _program(path: Path, target: str) -> tuple[str, str]:
-    with path.open("rb") as stream:
-        if stream.read(4) != b"\x7fELF":
-            raise Refused(f"{path.name} is not a standalone program")
+    if not _is_elf(path):
+        raise Refused(f"{path.name} is not a standalone program")
     return str(path), target
 
 
@@ -253,8 +269,11 @@ def _codex(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[s
     }
 
 
+_COPILOT_PROGRAM = "node_modules/@github/copilot-linux-x64/copilot"  # beside the script that npm installs
+
+
 def _copilot(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[str, Any]:
-    inner = path.parent / "node_modules/@github/copilot-linux-x64/copilot"
+    inner = path.parent / _COPILOT_PROGRAM
 
     def report(output: bytes) -> dict[str, Any]:
         said: dict[str, Any] = {}

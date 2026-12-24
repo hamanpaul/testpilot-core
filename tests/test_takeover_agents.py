@@ -187,6 +187,15 @@ def test_a_login_that_is_missing_or_ends_too_early_is_refused(home):
     assert refusal(agent) == "no login found: ~/.claude/.credentials.json"
 
 
+def test_an_api_key_has_no_end(home, monkeypatch):
+    monkeypatch.setitem(agents._ADAPTERS, "pi", lambda *_: {"argv": [], "read_only": []})
+    link(home / "bin/pi")
+    write(home / ".pi/agent/auth.json", {"anthropic": {"type": "api_key", "key": "k"}})
+    assert Agent("pi").launch(["fix"], 60, qualified_only=False).version == VERSION
+    write(home / ".pi/agent/auth.json", {"anthropic": {"type": "oauth", "access": "k"}})
+    assert refusal(Agent("pi"), qualified_only=False) == "cannot read when the login ends: KeyError"
+
+
 def claude_with(home, login):
     write(home / ".claude/.credentials.json", login)
     return Agent("claude", {"claude": {"qualified": [f"{VERSION} fable max"]}})
@@ -396,6 +405,19 @@ def test_a_script_is_no_program_that_can_run_alone(home, cli):
 def test_the_program_of_copilot_can_lie_inside_its_package(home):
     inner = link(home / "copilot/node_modules/@github/copilot-linux-x64/copilot")
     assert mounts("copilot", script(home / "copilot/index.js", "")) == {"/opt/agent/copilot": str(inner)}
+
+
+def test_a_wrapper_script_before_the_program_is_passed_over(home, monkeypatch):
+    monkeypatch.setenv("PATH", f"{home / 'bin'}:{home / 'empty'}:{home / 'npm'}")
+    script(home / "bin/copilot", "echo 9.9.9")
+    script(home / "lib/copilot/loader.js", "echo 1.0.129")
+    inner = link(home / "lib/copilot/node_modules/@github/copilot-linux-x64/copilot")
+    link(home / "npm/copilot", home / "lib/copilot/loader.js")
+    write(home / ".copilot/config.json", {})
+    launch = Agent("copilot").launch(["fix"], 60, qualified_only=False)
+    assert (launch.version, launch.read_only[0]) == ("1.0.129", (str(inner), "/opt/agent/copilot"))
+    (home / "npm/copilot").unlink()
+    assert refusal(Agent("copilot"), qualified_only=False) == "copilot is not a standalone program"
 
 
 @pytest.mark.parametrize("place", ["bin/codex", ".local/bin/codex"])
