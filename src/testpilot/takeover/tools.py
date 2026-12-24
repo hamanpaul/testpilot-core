@@ -27,7 +27,7 @@ class AgentTool:
     """One function the agent may call. It runs outside the sandbox, in the plugin's own code.
 
     The schema only tells the model what to send: *call* must check every argument itself.
-    An argument marked ``"writeOnly": true`` there is hidden in the record.
+    An argument marked ``"writeOnly": true`` directly in ``properties`` or ``items`` is hidden in the record.
     """
 
     name: str
@@ -37,17 +37,17 @@ class AgentTool:
 
 
 def _shown(value: Any, schema: Any) -> Any:
-    """*value* for the record. Hidden: what *schema* marks ``writeOnly``, and names it does not declare."""
-    if not isinstance(schema, dict):
-        return value
+    """*value* for the record. Hidden: what *schema* marks ``writeOnly``, and what it does not declare."""
+    schema = schema if isinstance(schema, dict) else {}
     if schema.get("writeOnly") is True:
         return "<hidden>"
     declared = schema.get("properties") or {}
     if isinstance(value, dict):
         return {key: _shown(item, declared[key]) if key in declared else "<hidden>" for key, item in value.items()}
-    if isinstance(value, list):
-        return [_shown(item, schema.get("items")) for item in value]
-    return value
+    if isinstance(value, list) and "items" in schema:
+        return [_shown(item, schema["items"]) for item in value]
+    # Going down only as far as the schema does: the agent decides how deep *value* is.
+    return "<hidden>" if isinstance(value, list) or declared or "items" in schema else value
 
 
 class ToolServer:

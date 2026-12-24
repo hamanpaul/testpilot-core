@@ -87,7 +87,7 @@ def run_session(request: TakeoverRequest, agent: Any, audit_file: Path, **option
         if audit["end_reason"] == "outcome_unknown":
             pass  # final, whatever the CLI printed
         elif audit["other_tools"]:
-            audit.update(end_reason="agent_error", detail=f"the CLI offered other tools: {', '.join(audit['other_tools'])}")
+            audit.update(end_reason="agent_error", detail=f"the CLI offered or tried other tools: {', '.join(audit['other_tools'])}")
         elif not audit["reported_model"].startswith(launch.reports) and audit["end_reason"] == "done":
             said = audit["reported_model"] or "nothing"
             audit.update(end_reason="agent_error", detail=f"asked for model {launch.model}, the CLI reported {said}")

@@ -1,6 +1,6 @@
 # One entry per supported CLI. A new model is a change here, not in code.
 #
-# effort:     the highest the model takes; empty when the CLI has no such option
+# effort:     the highest the model takes
 # reports:    how the CLI's own output names that model (prefix); empty when it does not say.
 #             copilot only repeats what was asked for
 # expires:    where the credential file keeps its expiry; empty when it has none or it is not known

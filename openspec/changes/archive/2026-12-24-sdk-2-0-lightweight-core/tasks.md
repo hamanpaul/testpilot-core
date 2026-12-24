@@ -6,7 +6,7 @@
 - [x] 1.4 `run.json`、`results.jsonl` 與來源記錄
 - [x] 1.5 預設報表、template 與 plugin 欄位
 - [x] 1.6 重複執行、總表與 exit code
-- [x] 1.7 Agent 接手：沙箱、工具伺服器、連線限制與七個 adapter
+- [x] 1.7 Agent 接手：沙箱、工具伺服器、連線限制與六個 adapter
 - [x] 1.8 安裝時整個環境換掉；離線包不含板子工具
 
 ## 2. 說明與規格

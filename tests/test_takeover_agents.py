@@ -159,13 +159,6 @@ def test_only_the_exact_version_model_and_effort_may_start(home):
         assert agent.launch(["fix"], 60, qualified_only=False).model == "fable"  # agent-check itself
 
 
-def test_the_line_that_agent_check_prints_qualifies_a_cli_without_effort(home):
-    claude(home, expiresAt=in_ms(3600))
-    first = Agent("claude", {"claude": {"effort": ""}}).launch(["fix"], 60, qualified_only=False)
-    printed = f"{first.version} {first.model} {first.effort}"  # as cli.agent_check does
-    assert Agent("claude", {"claude": {"effort": "", "qualified": [printed]}}).launch(["fix"], 60).version == VERSION
-
-
 def test_a_cli_that_is_not_there_or_has_no_version_is_refused(home):
     assert refusal(Agent("claude")) == "claude is not installed"
     script(home / "bin/claude", "echo unknown")
@@ -353,7 +346,8 @@ def agy_step(tool):
      {"reported_model": "claude-fable-5-2", "reported_effort": "high", "usage": {"in": 1}}),
     ("grok", [{"subtype": "init", "model": "grok-4.7", "tools": ["search_tool", "use_tool", "board__look", "bash"]}, {"type": "x"}, {"type": "result", "modelUsage": 1}],
      {"reported_model": "grok-4.7", "other_tools": ["bash"], "usage": 1}),
-    ("agy", [AGY, {"event": "step_update", "step_update": {"step_type": "agent_response"}}, agy_step("mcp_board_look"), agy_step("list_resources"),
+    ("agy", [AGY, {"event": "step_update", "step_update": {"step_type": "agent_response"}}, agy_step("mcp_board_look"),
+             agy_step("list_resources"), agy_step("read_resource"), agy_step("manage_task"),
              {"event": "result", "result": {"usage": {"in": 1}}}],
      {"reported_model": "gemini-4-neon", "other_tools": [], "usage": {"in": 1}}),
     ("agy", [AGY, agy_step("run_command"), agy_step("mcp_board_fix"), agy_step("run_command")],
@@ -374,7 +368,7 @@ def test_a_cli_that_does_not_name_its_model_cannot_pass(paths, cli):
 @pytest.mark.parametrize("cli, event, place, key", [
     ("claude", INIT, None, "tools"), ("grok", INIT, None, "tools"), ("agy", agy_step("x"), "step_update", "tool_name"),
 ])
-def test_a_cli_that_does_not_name_its_tools_cannot_pass(cli, event, place, key):
+def test_an_event_about_tools_that_names_none_cannot_pass(cli, event, place, key):
     event = json.loads(json.dumps(event))
     del event.get(place, event)[key]
     with pytest.raises(KeyError):  # then no model is recorded, and the session ends as agent_error

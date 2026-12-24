@@ -701,7 +701,7 @@ class Reporter:
 - 工具只能碰到這個 case 的待測目標，不能碰 case 檔、判定或其他裝置。Core 一次只執行一個呼叫，但不知道有哪些裝置。
 - 一次呼叫不可以超過 `call_seconds`（預設 30 秒）。
 - 工具的參數、輸出與 `goal` 都不可以有密碼或 token，因為它們會送到 CLI 背後的服務。需要登入時，由工具自己讀取，不要交給 agent。
-- 參數會寫進記錄。不想留下的值，在 `input_schema` 的 `properties` 或 `items` 裡標 `"writeOnly": true`；記錄裡會換成 `<hidden>`，schema 沒有宣告的參數也一樣。工具收到的值不變。
+- 參數會寫進記錄。不想留下的值，在 `input_schema` 的 `properties` 或 `items` 裡直接標 `"writeOnly": true`（不會看 `$ref`、`anyOf` 裡面）；記錄裡會換成 `<hidden>`，schema 沒有宣告或形狀不符的參數也一樣。工具收到的值不變。
 - 命令的結果無法確認時 `raise OutcomeUnknown("…")`；整個 run 停止。
 - `raise StopTakeover` 表示可以重新檢查。`raise StopTakeover("console_busy")` 表示放棄，並用這個字當原因；例如有人正在用同一個連線。用自己的字，不要用下表中 core 的字：`refused` 表示沒有啟動 agent，報表就不會列出這個 case。
 - `seconds` 與 `max_tool_calls` 每次都要給；core 沒有預設值。

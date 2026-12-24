@@ -79,7 +79,7 @@ def test_a_good_session(take_over):
     ("init(); print('Warning: old', file=sys.stderr)", "done", ""),
     ("init('other')", "agent_error", "asked for model m, the CLI reported other"),
     ("call()", "agent_error", "asked for model m, the CLI reported nothing"),
-    ("init(tools=['Read', 'mcp__board__fix', 'Bash'])", "agent_error", "the CLI offered other tools: Bash, Read"),
+    ("init(tools=['Read', 'mcp__board__fix', 'Bash'])", "agent_error", "the CLI offered or tried other tools: Bash, Read"),
     ("init(model=5)", "agent_error", "AttributeError"),
     ("init(tools=[1, 2])", "agent_error", "TypeError"),
     ("init(); print('{'); call()", "agent_error", "asked for model m, the CLI reported nothing"),
@@ -156,7 +156,7 @@ def test_a_call_that_does_not_end_is_an_unknown_outcome_whatever_the_cli_says(ta
 @pytest.mark.parametrize("arguments, usage", [(HALF_AN_EMOJI, "{}"), ("0", f"{{'m': {HALF_AN_EMOJI}}}")])
 def test_text_that_is_no_utf_8_does_not_lose_an_unknown_outcome(tmp_path, arguments, usage):
     code = f"init(); say(type='result', modelUsage={usage}); call(text={arguments}); wait()"
-    tools = [AgentTool("fix", "", {"type": "object"}, give(OutcomeUnknown("no answer")))]
+    tools = [AgentTool("fix", "", {"properties": {"text": {}}}, give(OutcomeUnknown("no answer")))]
     result = run_session(TakeoverRequest("g", tools, 20, 3), FakeCli(code), tmp_path / "audit.json")
     assert json.loads((tmp_path / "audit.json").read_text())["end_reason"] == result.end_reason == "outcome_unknown"
 

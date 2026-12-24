@@ -232,9 +232,10 @@ def test_a_secret_argument_reaches_the_tool_but_not_the_record(tmp_path):
         "users": {"type": "array", "items": {"type": "object", "properties": {
             "name": {"type": "string"}, "pin": {"writeOnly": True},
         }}},
+        "many": {"items": True},
         "any": True,
     }}
-    sent = {"ssid": "lab", "key": "s3cret", "users": [{"name": "a", "pin": 7}], "any": [1], "kee": "s3cret"}
+    sent = {"ssid": "lab", "key": "s3cret", "users": [{"name": "a", "pin": 7}], "many": [1], "any": [1], "kee": "s3cret"}
     server = ToolServer(str(tmp_path / "t.sock"), [AgentTool("join", "", schema, lambda a: seen.append(a) or "ok")], 5)
     try:
         assert server._call("join", sent) == ("ok", True)
@@ -242,7 +243,8 @@ def test_a_secret_argument_reaches_the_tool_but_not_the_record(tmp_path):
         server.refuse()
     assert seen == [sent]
     assert server.log[0]["arguments"] == {
-        "ssid": "lab", "key": "<hidden>", "users": [{"name": "a", "pin": "<hidden>"}], "any": [1], "kee": "<hidden>",
+        "ssid": "lab", "key": "<hidden>", "users": [{"name": "a", "pin": "<hidden>"}], "many": [1], "any": "<hidden>",
+        "kee": "<hidden>",
     }
 
 
@@ -254,3 +256,24 @@ def test_a_tool_that_declares_no_argument_has_all_of_them_hidden(tmp_path, schem
     finally:
         server.refuse()
     assert server.log[0]["arguments"] == {"key": "<hidden>"}
+
+
+LOGIN = {"type": "object", "properties": {"user": {"type": "string"}, "pin": {"type": "string", "writeOnly": True}}}
+
+
+@pytest.mark.parametrize("schema, sent, kept", [
+    (LOGIN, '{"pin": "s3cret"}', "<hidden>"),
+    (LOGIN, ["a", "s3cret"], "<hidden>"),
+    ({"type": "array", "items": {"writeOnly": True}}, "s3cret", "<hidden>"),
+    ({"type": "array", "items": {"writeOnly": True}}, {"pin": "s3cret"}, {"pin": "<hidden>"}),
+    ({"type": "array"}, [{"pin": "s3cret"}], "<hidden>"),
+    (True, {"a": [{"pin": "s3cret"}]}, {"a": "<hidden>"}),
+])
+def test_an_argument_in_another_shape_than_declared_does_not_show_what_is_hidden(tmp_path, schema, sent, kept):
+    tool = AgentTool("join", "", {"properties": {"login": schema}}, lambda _: "ok")
+    server = ToolServer(str(tmp_path / "t.sock"), [tool], 5)
+    try:
+        server._call("join", {"login": sent})
+    finally:
+        server.refuse()
+    assert server.log[0]["arguments"] == {"login": kept}
