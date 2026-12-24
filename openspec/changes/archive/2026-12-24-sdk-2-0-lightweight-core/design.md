@@ -28,7 +28,7 @@
 | #34、#59、#69 | 修正 transport | 程式離開 core | #72 |
 | #35 | 執行輸出要有重要欄位 | 只記錄 plugin 列在 `testbed_report_keys` 的值，加上檔案的路徑、hash 與產生它的 plugin | testbed 可能有密碼 |
 | #66 G4 | 不整批刪除 serialwrap、role plan 與 testbed | 除了 testbed 都刪除 | #72 較新 |
-| #66 G3 | 驗證硬體 plugin | 遷移之前無法驗證 | 它們 import 已移除的名稱 |
+| #66 G3 | 驗證硬體 plugin | 在 1.x 的最後一版上跑它們自己的測試；在 2.0 上只確認拒絕載入的訊息 | 它們 import 已移除的名稱，要先遷移 |
 | #68 | 七個 CLI、最新的模型與最高的 effort | 七個 adapter；對確切的版本、模型與 effort 通過 `agent-check` 之前都不啟用。claude、codex、copilot、pi 已用真的登入通過；gemini、grok、agy 還沒有。copilot 預設 `claude-opus-4.8` | `agent-check` 需要 owner 的登入。只有 claude、grok 與 agy 會列出自己的工具，所以另外用假的模型伺服器查 claude、codex、copilot、pi、gemini 送給模型的工具清單：只有 plugin 的工具，加上不能執行命令的附加項目（claude 與 pi 的佔位工具；codex 的 `tool_search` 與 MCP resource 查詢）。偽造的內建工具呼叫都被拒絕。grok 與 agy 沒有查 |
 | #68 | Core 只定義介面 | Core 也執行工具伺服器：提供 plugin 的工具、計算次數、截短過長的結果 | 一份有測試的實作，而不是每個 plugin 一份 |
 | #68 | 限定一個實體裝置、一個來源、少量進行中的命令 | Core 只保證一次一個呼叫；裝置與來源由 plugin 的工具負責 | Core 不認識裝置 |
@@ -38,7 +38,7 @@
 | #68 | 沒有憑證進入記錄 | Core 自己不寫入憑證；記錄保存 CLI 送出的內容，指南要求分享前先看過 | Core 無法辨認任意文字裡的憑證 |
 | #68 第 4、6 項 | 保留一次真實的接手記錄；agent 只碰得到指定的埠 | claude、codex、copilot、pi 都在模擬台架的環境失敗時接手過，修好後同一次嘗試繼續並通過；記錄摘要在 #68。還沒有在真的板子上做過。沙箱裡沒有裝置、也沒有 host 的 socket；哪一個埠由 plugin 的工具固定 | 真的板子需要一個已遷移到 2.0 的硬體 plugin |
 | #69 | 匯出功能不變 | 匯出功能不存在 | #72 |
-| #70 第 2 項 | 原始結果放在哪裡都不能算通過 | 只有 plugin 宣告的才算 | 見決策 3；這一項需要 owner 同意才能勾選 |
+| #70 第 2 項 | 原始結果放在哪裡都不能算通過 | 只有 plugin 宣告的才算 | 見決策 3。Core 移除通訊層後不再解讀命令結果，看不到 plugin 沒說的事；差別寫在 #70 |
 | #71 | 三條執行路徑 | 剩兩條，都寫記錄。直接呼叫 `run_pipeline()` 不寫 | 第三條已刪除；`run_pipeline()` 不是一個 run |
 | #72 | Plugin 的收據與 core 無關 | 放在 `transport_result` 的收據仍會讀取 | 既有測試；不需要猜測 |
 | #72 | 訊息寫「留在 0.4.x」 | 寫 `testpilot-core<1.0` | v0.4.0 還沒有發佈 |
@@ -70,4 +70,3 @@
 ## Open Questions
 
 - 哪些 CLI 要通過 `agent-check` 並提供，由 owner 決定。
-- #70 第 2 項的文字是否改成「plugin 宣告的」。
