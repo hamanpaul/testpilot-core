@@ -42,9 +42,6 @@ jobs:
       - name: Run test suite with coverage (core and sample)
         run: .venv/bin/python -m pytest -q tests examples/sample_echo/tests --cov
 
-      - name: Run test suite on the next Python
-        run: uv run --isolated --python 3.12 --extra dev --locked python -m pytest -q tests examples/sample_echo/tests
-
       - name: Sample plugin real-install discovery smoke
         run: |
           uv pip install --no-deps --python .venv/bin/python ./examples/sample_echo
@@ -72,6 +69,10 @@ jobs:
         env:
           CI: "true"
         run: bash tests/test_offline_install_integration.sh
+
+      - name: Run test suite on the next Python
+        # Last: uv keeps the Python it fetches here and would use it in the steps above.
+        run: uv run --isolated --python 3.12 --extra dev --locked python -m pytest -q tests examples/sample_echo/tests
 
   core-check:
     # Drives a real core as a second process and judges it from outside.
