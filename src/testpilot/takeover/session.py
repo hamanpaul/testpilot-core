@@ -182,10 +182,9 @@ def _supervise(
                 "agent processes are still running" if audit["survivors"] else "an agent command is still running"
             )
         else:  # a tool may have given up after the CLI had ended by itself
-            audit.update(  # a CLI that fails says why at the end of its stderr
-                end_reason=server.stop_reason if ended == "done" and server.stop_reason else ended,
-                detail=" ".join(errors[-500:].decode(errors="replace").split()) if ended == "agent_error" else "",
-            )
+            audit.update(end_reason=server.stop_reason if ended == "done" and server.stop_reason else ended, detail="")
+            if ended == "agent_error":  # not in the record: this text may hold a path, an endpoint or a key
+                log.error("%s failed: %s", audit["cli"], " ".join(errors[-500:].decode(errors="replace").split()))
 
 
 def _start(launch: Launch, io: Path, cleanup: contextlib.ExitStack) -> tuple[Any, Any, dict[str, int]]:

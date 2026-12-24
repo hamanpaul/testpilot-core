@@ -76,7 +76,6 @@ def test_a_good_session(take_over):
     ("init()\nwhile True: print('x' * 65536)", "output_limit", ""),
     ("init()\nwhile True: print('x' * 65536, file=sys.stderr)", "output_limit", ""),
     ("init(); sys.exit(3)", "agent_error", ""),
-    ("init(); sys.exit('x' * 9000 + ' Error: not\\n signed in')", "agent_error", "x" * 477 + " Error: not signed in"),
     ("init(); print('Warning: old', file=sys.stderr)", "done", ""),
     ("init('other')", "agent_error", "asked for model m, the CLI reported other"),
     ("call()", "agent_error", "asked for model m, the CLI reported nothing"),
@@ -89,6 +88,13 @@ def test_a_session_that_went_wrong_has_its_own_end_reason(take_over, code, end_r
     result = take_over(code, seconds=0.5 if end_reason == "timeout" else 20)
     assert (result.end_reason, result.audit["detail"], result.audit["survivors"]) == (end_reason, detail, [])
     assert result.completed is (end_reason == "done")
+
+
+def test_the_text_of_a_cli_that_fails_is_logged_and_not_recorded(take_over, caplog):
+    result = take_over("init(); sys.exit('x' * 9000 + ' Error: not\\n signed in at https://host')")
+    assert (result.end_reason, result.audit["detail"]) == ("agent_error", "")
+    assert [record.getMessage() for record in caplog.records] == ["fake failed: " + "x" * 461 + " Error: not signed in at https://host"]
+    assert "https://host" not in json.dumps(result.audit)
 
 
 @pytest.mark.parametrize("stated, end_reason, detail", [
