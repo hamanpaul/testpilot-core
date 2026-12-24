@@ -31,7 +31,7 @@ from testpilot.takeover.agents import Agent, AgentSettingsError, enabled_agent
 from testpilot.takeover.sandbox import HOME, Refused
 from tests.fixtures import fake_agent
 
-CLIS = ("claude", "codex", "copilot", "pi", "gemini", "grok", "agy")
+CLIS = ("claude", "codex", "copilot", "pi", "grok", "agy")
 PROGRAM = Path(sys.executable).resolve()  # a real ELF program that every machine with these tests has
 VERSION = ".".join(map(str, sys.version_info[:3]))
 RELAY = ["-I", "/agent/inside.py", "relay", "/agent/io/tool.sock"]
@@ -126,12 +126,8 @@ def test_no_shipped_cli_is_qualified():
     assert [entry["qualified"] for entry in shipped.values()] == [[]] * len(CLIS)
 
 
-@pytest.mark.parametrize("cli, host", [
-    ("gemini", "oauth2.googleapis.com"),  # asked at every start whether the login is valid; 403 means logged out
-    ("agy", "daily-cloudcode-pa.googleapis.com"),  # the only host in its own logs for requests to the model
-])
-def test_the_host_that_a_cli_cannot_do_without_is_listed(cli, host):
-    assert host in Agent(cli).settings["hosts"]
+def test_agy_can_reach_the_model_and_the_check_of_its_login():
+    assert Agent("agy").settings["hosts"] == ["daily-cloudcode-pa.googleapis.com", "www.googleapis.com"]
 
 
 # --- the checks before a start ---
@@ -164,13 +160,10 @@ def test_only_the_exact_version_model_and_effort_may_start(home):
 
 
 def test_the_line_that_agent_check_prints_qualifies_a_cli_without_effort(home):
-    link(home / "bin/node")
-    script(home / "lib/gemini-cli/bundle/gemini.js", "echo 0.42.0")
-    link(home / "bin/gemini", home / "lib/gemini-cli/bundle/gemini.js")
-    write(home / ".gemini/oauth_creds.json", {"expiry_date": in_ms(3600)})
-    first = Agent("gemini").launch(["fix"], 60, qualified_only=False)
+    claude(home, expiresAt=in_ms(3600))
+    first = Agent("claude", {"claude": {"effort": ""}}).launch(["fix"], 60, qualified_only=False)
     printed = f"{first.version} {first.model} {first.effort}"  # as cli.agent_check does
-    assert Agent("gemini", {"gemini": {"qualified": [printed]}}).launch(["fix"], 60).version == "0.42.0"
+    assert Agent("claude", {"claude": {"effort": "", "qualified": [printed]}}).launch(["fix"], 60).version == VERSION
 
 
 def test_a_cli_that_is_not_there_or_has_no_version_is_refused(home):
@@ -264,12 +257,11 @@ def paths(home, monkeypatch):
     """Where every CLI lies when its vendor has installed it."""
     monkeypatch.chdir(home)
     link(home / "bin/node")
-    write(home / "gemini-cli/bundle/gemini.js")
     write(home / "pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js")
     return {
         **dict.fromkeys(("claude", "copilot", "grok", "agy"), PROGRAM),
         "codex": codex_release(home, {"models": [{"slug": "x", "shell_type": "default"}]}),
-        "pi": home / "pi/node_modules/.bin/pi", "gemini": home / "gemini-cli/bundle/gemini.js",
+        "pi": home / "pi/node_modules/.bin/pi",
     }
 
 
@@ -286,12 +278,9 @@ def paths(home, monkeypatch):
     ("pi", ["/opt/node", "/opt/agent/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"], {
         "--model": "anthropic/claude-fable-5-2", "--thinking": "max", "--tools": "mcp__board__fix,mcp__board__look",
     }),
-    ("gemini", ["/opt/node", "/opt/agent/bundle/gemini.js"], {
-        "--model": "gemini-3.1-pro-preview", "--extensions": "none", "--allowed-mcp-server-names": "board",
-    }),
     ("grok", ["/opt/agent/grok"], {
         "--model": "grok-4.7", "--reasoning-effort": "xhigh", "--permission-mode": "dontAsk", "--allow": "MCPTool(board__*)",
-        "--deny": "Read",
+        "--deny": "Read(/**)",  # a bare Read also denies search_tool, and then grok finds no tool at all
     }),
     ("agy", ["/opt/agent/agy"], {"--model": "gemini-4-neon", "--effort": "xhigh", "--agent": "board"}),
 ])
@@ -315,7 +304,7 @@ def test_every_cli_gets_the_plugin_s_tools_through_the_one_relay(paths):
             return tomllib.loads(setting)["mcp_servers"]
         if cli == "grok":
             return tomllib.loads(files[f"{HOME}/.grok/config.toml"])["mcp_servers"]
-        place = {"pi": ".pi/agent/mcp.json", "gemini": ".gemini/settings.json", "agy": ".gemini/config/mcp_config.json"}[cli]
+        place = {"pi": ".pi/agent/mcp.json", "agy": ".gemini/config/mcp_config.json"}[cli]
         return json.loads(files[f"{HOME}/{place}"])["mcpServers"]
 
     for cli in CLIS:
@@ -325,24 +314,31 @@ def test_every_cli_gets_the_plugin_s_tools_through_the_one_relay(paths):
 
 
 def test_built_in_tools_are_switched_off(paths):
-    codex, gemini = adapt("codex", paths["codex"]), adapt("gemini", paths["gemini"])
+    codex = adapt("codex", paths["codex"])
     assert json.loads(codex["files"]["/opt/models.json"])["models"] == [{
         "slug": "x", "shell_type": "disabled", "apply_patch_tool_type": None, "experimental_supported_tools": [], "tool_mode": "direct",
     }]
     disabled = [codex["argv"][at + 1] for at, word in enumerate(codex["argv"]) if word == "--disable"]
     assert {"shell_tool", "unified_exec", "multi_agent"} <= set(disabled)
-    settings = json.loads(gemini["files"][f"{HOME}/.gemini/settings.json"])
-    assert settings["tools"] == {"core": ["mcp_board_fix", "mcp_board_look"]}
     off = after(adapt("grok", PROGRAM)["argv"], "--disallowed-tools").split(",")
-    assert {"run_terminal_cmd", "read_file", "search_replace", "write", "Agent", "web_fetch"} <= set(off)
+    assert {"run_terminal_cmd", "read_file", "search_replace", "write", "Agent", "web_fetch", "reference_to_video"} <= set(off)
     agent_file = adapt("agy", PROGRAM)["files"]["/work/.agents/agents/board/agent.md"].split("---\n")
     front = yaml.safe_load(agent_file[1])
     assert (front["name"], front["tools"], front["excludeDefaultComponents"]) == ("board", [], True)
 
 
+def test_agy_does_not_hide_the_server_name_from_the_proxy():
+    """With Go's dummy encrypted name every connection ends as one to an unknown host."""
+    assert adapt("agy", PROGRAM)["env"] == {"GODEBUG": "tlsechgrease=0"}
+
+
 INIT = {"subtype": "init", "model": "claude-fable-5", "tools": ["mcp__board__fix", "mcp__board__look"]}
 PI = {"type": "message_end", "message": {"role": "assistant", "model": "claude-fable-5-2", "thinkingLevel": "high", "usage": {"in": 1}}}
-AGY = {"event": "init", "init": {"model": "gemini-4-neon", "tools": ["mcp_board_fix"]}}
+AGY = {"event": "init", "init": {"model": "gemini-4-neon", "tools": ["run_command", "view_file"]}}  # a fixed list, whatever it offers
+
+
+def agy_step(tool):
+    return {"event": "step_update", "step_update": {"step_type": "tool", "state": "DONE", "tool_name": tool}}
 
 
 @pytest.mark.parametrize("cli, events, said", [
@@ -355,14 +351,13 @@ AGY = {"event": "init", "init": {"model": "gemini-4-neon", "tools": ["mcp_board_
      {"reported_model": "claude-opus-4.8", "usage": 1}),
     ("pi", [{"type": "message_end", "message": {"role": "user"}}, {"type": "x"}, PI],
      {"reported_model": "claude-fable-5-2", "reported_effort": "high", "usage": {"in": 1}}),
-    ("gemini", [{"type": "init", "model": "gemini-3.1-pro-preview"}, {"type": "x"}, {"type": "result", "stats": {"in": 1}}],
-     {"reported_model": "gemini-3.1-pro-preview", "usage": {"in": 1}}),
     ("grok", [{"subtype": "init", "model": "grok-4.7", "tools": ["search_tool", "use_tool", "board__look", "bash"]}, {"type": "x"}, {"type": "result", "modelUsage": 1}],
      {"reported_model": "grok-4.7", "other_tools": ["bash"], "usage": 1}),
-    ("agy", [AGY, {"event": "x"}, {"event": "result", "result": {"usage": {"in": 1}}}],
+    ("agy", [AGY, {"event": "step_update", "step_update": {"step_type": "agent_response"}}, agy_step("mcp_board_look"), agy_step("list_resources"),
+             {"event": "result", "result": {"usage": {"in": 1}}}],
      {"reported_model": "gemini-4-neon", "other_tools": [], "usage": {"in": 1}}),
-    ("agy", [{**AGY, "init": {"model": "m", "tools": ["run_command", "mcp_board_look"]}}],
-     {"reported_model": "m", "other_tools": ["run_command"]}),
+    ("agy", [AGY, agy_step("run_command"), agy_step("mcp_board_fix"), agy_step("run_command")],
+     {"reported_model": "gemini-4-neon", "other_tools": ["run_command"]}),
 ])
 def test_what_the_cli_says_about_itself(paths, cli, events, said):
     output = b"a line that is no event\n" + b"\n".join(json.dumps(event).encode() for event in events)
@@ -376,10 +371,12 @@ def test_a_cli_that_does_not_name_its_model_cannot_pass(paths, cli):
     assert (Agent(cli).settings["reports"] == "") is (cli == "codex")
 
 
-@pytest.mark.parametrize("cli, event", [("claude", INIT), ("grok", INIT), ("agy", AGY)])
-def test_a_cli_that_does_not_list_its_tools_cannot_pass(cli, event):
+@pytest.mark.parametrize("cli, event, place, key", [
+    ("claude", INIT, None, "tools"), ("grok", INIT, None, "tools"), ("agy", agy_step("x"), "step_update", "tool_name"),
+])
+def test_a_cli_that_does_not_name_its_tools_cannot_pass(cli, event, place, key):
     event = json.loads(json.dumps(event))
-    del event.get("init", event)["tools"]
+    del event.get(place, event)[key]
     with pytest.raises(KeyError):  # then no model is recorded, and the session ends as agent_error
         adapt(cli, PROGRAM)["report"](json.dumps(event).encode())
 
@@ -452,10 +449,8 @@ def test_only_the_modules_of_pi_are_mounted(home, release, launcher):
 
 def test_a_package_or_node_that_is_missing_is_refused(home, paths):
     assert refused("pi", home / "bin/pi") == "the pi release folder or node was not found"
-    assert refused("gemini", home / "bin/gemini") == "the gemini-cli package folder or node was not found"
     (home / "bin/node").unlink()
     assert refused("pi", paths["pi"]) == "the pi release folder or node was not found"
-    assert refused("gemini", paths["gemini"]) == "the gemini-cli package folder or node was not found"
 
 
 # --- in the real sandbox ---

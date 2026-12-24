@@ -708,7 +708,7 @@ class Reporter:
 - `hidden_paths` 列出一定不能從沙箱看到的路徑；看得到就不啟動。
 - Agent 如果能在待測目標上執行任意命令，它也能騙過同一個目標上的檢查。`verify_env()` 前先重啟，或從另一個裝置檢查。
 
-何時會啟動：使用者在 `~/.config/testpilot/agents.yaml` 啟用了一個 CLI，而且 `testpilot agent-check <cli>` 對這個版本、模型與 effort 通過過。支援 `claude`、`codex`、`copilot`、`pi`、`gemini`、`grok`、`agy`；預設全部關閉，其中 `gemini`、`grok`、`agy` 還沒有用真的登入執行過。只支援有 `bwrap` 的 Linux。沒有啟用時不會呼叫 `request_takeover()`，case 照原來的樣子失敗。結果無法確認或 `abort_run=True` 之後也不會啟動。
+何時會啟動：使用者在 `~/.config/testpilot/agents.yaml` 啟用了一個 CLI，而且 `testpilot agent-check <cli>` 對這個版本、模型與 effort 通過過。支援 `claude`、`codex`、`copilot`、`pi`、`grok`、`agy`；預設全部關閉。只支援有 `bwrap` 的 Linux。沒有啟用時不會呼叫 `request_takeover()`，case 照原來的樣子失敗。結果無法確認或 `abort_run=True` 之後也不會啟動。
 
 登入的剩餘時效必須比 `seconds` 多 5 分鐘，否則結束原因是 `refused`。Core 不會更新登入，而 Google 的登入一次只有約一小時，所以長時間無人看著的 run 要先想好用哪個 CLI。`copilot` 與 `grok` 的時效 core 查不到，不會事先檢查。
 

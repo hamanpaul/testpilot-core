@@ -145,7 +145,7 @@ Commands:
 
 ### 讓 agent 修復環境（選配，預設關閉）
 
-環境準備失敗時，plugin 可以請 core 在沙箱裡啟動一個 CLI agent（`claude`、`codex`、`copilot`、`pi`、`gemini`、`grok` 或 `agy`）。Agent 只能用 plugin 提供的工具，看不到裝置、測試檔與 testpilot 本身；判定仍由 plugin 的 `verify_env()` 與 `evaluate()` 決定。需要 Linux 與 `bwrap`。
+環境準備失敗時，plugin 可以請 core 在沙箱裡啟動一個 CLI agent（`claude`、`codex`、`copilot`、`pi`、`grok` 或 `agy`）。Agent 只能用 plugin 提供的工具，看不到裝置、測試檔與 testpilot 本身；判定仍由 plugin 的 `verify_env()` 與 `evaluate()` 決定。需要 Linux 與 `bwrap`。
 
 ```bash
 testpilot agent-check claude

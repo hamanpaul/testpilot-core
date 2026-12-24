@@ -35,8 +35,8 @@ _CODEX_OFF = (
 _GROK_OFF = (
     "run_terminal_cmd,read_file,grep,list_dir,search_replace,write,hashline_read,hashline_grep,hashline_edit,todo_write,"
     "web_search,web_fetch,Agent,task,kill_task,get_task_output,wait_tasks,send_subagent_message,lsp,monitor,workflow,"
-    "image_gen,image_edit,image_to_video,enter_plan_mode,exit_plan_mode,ask_user_question,update_goal,send_feedback,"
-    "scheduler_create,scheduler_delete,scheduler_list"
+    "image_gen,image_edit,image_to_video,reference_to_video,enter_plan_mode,exit_plan_mode,ask_user_question,"
+    "update_goal,send_feedback,scheduler_create,scheduler_delete,scheduler_list"
 )
 # "tools: []" and excludeDefaultComponents leave out every built-in tool.
 _AGY_AGENT = """---
@@ -332,42 +332,6 @@ def _pi(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[str,
     }
 
 
-def _gemini(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[str, Any]:
-    package = path.parent.parent  # <package>/bundle/gemini.js
-    node = shutil.which("node")
-    if package.name != "gemini-cli" or node is None:
-        raise Refused("the gemini-cli package folder or node was not found")
-    own = {
-        "security": {"auth": {"selectedType": "oauth-personal"}},
-        "general": {"enableAutoUpdate": False},
-        "privacy": {"usageStatisticsEnabled": False},
-        "skills": {"enabled": False},
-        "hooksConfig": {"enabled": False},
-        "tools": {"core": [f"mcp_board_{tool}" for tool in tools]},  # an allowlist, for built-in tools too
-        "mcpServers": {"board": {**_RELAY, "trust": True}},
-    }
-
-    def report(output: bytes) -> dict[str, Any]:
-        said: dict[str, Any] = {}
-        for event in _events(output):
-            if event.get("type") == "init":
-                said["reported_model"] = event["model"]
-            elif event.get("type") == "result":
-                said["usage"] = event["stats"]
-        return said
-
-    return {
-        "argv": [
-            "/opt/node", "/opt/agent/bundle/gemini.js", "--model", settings["model"], "--output-format", "stream-json",
-            "--skip-trust", "--extensions", "none", "--allowed-mcp-server-names", "board", "-p", "{goal}",
-        ],
-        "read_only": [(str(package), "/opt/agent"), _program(Path(node).resolve(), "/opt/node")],
-        "files": {f"{HOME}/.gemini/settings.json": json.dumps(own)},
-        "env": {"NODE_USE_ENV_PROXY": "1", "GEMINI_CLI_NO_RELAUNCH": "true"},
-        "report": report,
-    }
-
-
 def _grok(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[str, Any]:
     names = [f"board__{tool}" for tool in tools]
 
@@ -388,7 +352,7 @@ def _grok(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[st
             "/opt/agent/grok", "--model", settings["model"], "--reasoning-effort", settings["effort"],
             "--output-format", "streaming-messages-json", "--disallowed-tools", _GROK_OFF,
             "--disable-web-search", "--no-subagents", "--no-plan", "--permission-mode", "dontAsk",
-            "--allow", "MCPTool(board__*)", "--deny", "Read",  # use_tool can take its arguments from a file
+            "--allow", "MCPTool(board__*)", "--deny", "Read(/**)",  # use_tool can read its arguments from a file
             "-p", "{goal}",
         ],
         "read_only": [_program(path, "/opt/agent/grok")],
@@ -399,19 +363,22 @@ def _grok(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[st
 
 
 def _agy(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[str, Any]:
-    names = [f"mcp_board_{tool}" for tool in tools]
+    # The last three are always there. They reach no file and, without a shell tool, no task.
+    known = {*(f"mcp_board_{tool}" for tool in tools), "list_resources", "read_resource", "manage_task"}
     server = {**_RELAY, "tools": {tool: {"eager": True} for tool in tools}}  # offered directly, not on demand
     session = {"permissions": {"allow": [f"mcp(board/{tool})" for tool in tools]}, "trustedWorkspaces": ["/work"]}
 
     def report(output: bytes) -> dict[str, Any]:
         said: dict[str, Any] = {}
+        used = set()  # the tools in the init event are a fixed list, not what the model is offered
         for event in _events(output):
             if event.get("event") == "init":
                 said["reported_model"] = event["init"]["model"]
-                said["other_tools"] = sorted(set(event["init"]["tools"]) - {*names})
+            elif event.get("event") == "step_update" and event["step_update"].get("step_type") == "tool":
+                used.add(event["step_update"]["tool_name"])
             elif event.get("event") == "result":
                 said["usage"] = event["result"]["usage"]
-        return said
+        return {**said, "other_tools": sorted(used - known)}
 
     return {
         "argv": [
@@ -424,10 +391,12 @@ def _agy(path: Path, settings: dict[str, Any], tools: Sequence[str]) -> dict[str
             "/work/.agents/agents/board/agent.md": _AGY_AGENT,
             f"{HOME}/.gemini/config/mcp_config.json": json.dumps({"mcpServers": {"board": server}}),
         },
+        # Go adds a dummy encrypted server name; the proxy cannot tell it from a real one and refuses.
+        "env": {"GODEBUG": "tlsechgrease=0"},
         "report": report,
     }
 
 
 _ADAPTERS = {
-    "claude": _claude, "codex": _codex, "copilot": _copilot, "pi": _pi, "gemini": _gemini, "grok": _grok, "agy": _agy,
+    "claude": _claude, "codex": _codex, "copilot": _copilot, "pi": _pi, "grok": _grok, "agy": _agy,
 }

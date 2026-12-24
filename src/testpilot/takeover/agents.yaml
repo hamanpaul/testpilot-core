@@ -2,7 +2,7 @@
 #
 # effort:     the highest the model takes; empty when the CLI has no such option
 # reports:    how the CLI's own output names that model (prefix); empty when it does not say.
-#             gemini and copilot only repeat what was asked for
+#             copilot only repeats what was asked for
 # expires:    where the credential file keeps its expiry; empty when it has none or it is not known
 # qualified:  "<version> <model> <effort>" that passed `testpilot agent-check`; anything else is refused
 claude:
@@ -37,14 +37,6 @@ pi:
   credential: .pi/agent/auth.json
   expires: anthropic.expires
   qualified: []
-gemini:
-  model: gemini-3.1-pro-preview
-  effort: ""
-  reports: gemini-3.1-pro
-  hosts: [cloudcode-pa.googleapis.com, oauth2.googleapis.com]  # the second one checks the login at every start
-  credential: .gemini/oauth_creds.json
-  expires: expiry_date
-  qualified: []
 grok:
   model: grok-4.7
   effort: xhigh
@@ -57,7 +49,7 @@ agy:
   model: gemini-4-neon
   effort: xhigh
   reports: gemini-4-neon
-  hosts: [daily-cloudcode-pa.googleapis.com]
+  hosts: [daily-cloudcode-pa.googleapis.com, www.googleapis.com]  # the second one checks the login at every start
   credential: .gemini/antigravity-cli/antigravity-oauth-token
   expires: token.expiry
   qualified: []
