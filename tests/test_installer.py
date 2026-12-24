@@ -22,7 +22,7 @@ import pytest
 
 INSTALL_SH = Path(__file__).resolve().parents[1] / "scripts" / "install.sh"
 REPO_ROOT = Path(__file__).resolve().parents[1]
-REAL_MANIFEST = REPO_ROOT / "install-manifest.yaml"
+REAL_MANIFEST = REPO_ROOT / "tests" / "fixtures" / "install-manifest.yaml"
 
 
 # ---------------------------------------------------------------------------
@@ -313,33 +313,6 @@ class TestOnlineInstall:
         gh_calls = gh_log.read_text() if gh_log.exists() else ""
         # Core should always be downloaded
         assert "release download" in gh_calls
-
-
-# ---------------------------------------------------------------------------
-# Scenario: Online mode — offline rollback wheel cache (CRITICAL)
-# ---------------------------------------------------------------------------
-
-
-class TestWheelCachePreservation:
-    """Online install preserves wheels into the rollback wheel-cache.
-
-    The cache backs `testpilot --update` rollback's `--no-index --find-links`
-    reinstall, so it must never reach a public index.
-    """
-
-    def test_online_populates_wheel_cache(
-        self, fake_home: Path, stubs: Path
-    ) -> None:
-        result = _run_installer(fake_home, stubs)
-        assert result.returncode == 0, (
-            f"installer failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
-        )
-        cache = fake_home / ".local" / "share" / "testpilot" / ".wheel-cache"
-        assert cache.exists(), f"wheel cache not created at {cache}"
-        wheels = list(cache.glob("*.whl"))
-        assert wheels, (
-            f"no wheels preserved into the rollback cache {cache}:\n{result.stdout}"
-        )
 
 
 class TestVenvCreationGuard:
@@ -721,21 +694,6 @@ class TestLatestCompatibleResolution:
         assert not venv.exists(), (
             "fresh venv must be removed when an install step fails mid-way"
         )
-
-    def test_existing_install_snapshot_failure_aborts_before_mutation(
-        self, fake_home: Path, stubs: Path
-    ) -> None:
-        """If the rollback snapshot can't be captured for an EXISTING install,
-        abort BEFORE mutating so the working install stays intact (never brick)."""
-        r1 = _run_installer(fake_home, stubs)
-        assert r1.returncode == 0, r1.stderr
-        wrapper = fake_home / ".local" / "share" / "testpilot" / ".venv" / "bin" / "testpilot"
-        assert wrapper.exists()
-        # Re-run where `pip freeze` yields nothing -> snapshot precondition fails.
-        r2 = _run_installer(fake_home, stubs, {"STUB_FREEZE_EMPTY": "1"})
-        assert r2.returncode != 0
-        assert "Could not snapshot" in r2.stderr
-        assert wrapper.exists(), "existing install must remain intact after a pre-mutation abort"
 
     def test_explicit_pin_bypasses_resolution(
         self, fake_home: Path, stubs: Path, gh_log: Path

@@ -1,0 +1,22 @@
+id: step-no-success
+name: step-no-success
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    execute_step:
+      output: x
+  args: []
+  files: {}
+expect:
+  exit: 1
+  rows:
+  - - a
+    - 1
+    - Fail
+    - FailConfig
+  status:
+  - ok

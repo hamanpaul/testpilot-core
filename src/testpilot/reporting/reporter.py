@@ -13,33 +13,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Protocol, Sequence
 
-# ---------------------------------------------------------------------------
-# Band / summary helpers
-# ---------------------------------------------------------------------------
-
-_BAND_KEYS: tuple[str, ...] = ("result_5g", "result_6g", "result_24g")
-_BAND_LABELS: dict[str, str] = {
-    "result_5g": "5G",
-    "result_6g": "6G",
-    "result_24g": "2.4G",
-}
-_NON_PASS_EXPECTED = {"not supported", "not_supported", "skip", "n/a"}
-
-
-def _verdict(value: str) -> str:
-    """Normalise a single band verdict to lower-case token."""
-    return value.strip().lower() if value else ""
-
-
 def _overall_status(case: Mapping[str, Any]) -> str:
-    values = [str(case.get(key, "")).strip() for key in _BAND_KEYS]
-    lowered = {_verdict(value) for value in values if value}
-    if lowered == {"pass"}:
+    if case.get("result") in ("Pass", "Fail"):  # a row of core: the verdict itself
+        return "Pass" if case["result"] == "Pass" else "Failed"
+    kind = str(case.get("diagnostic_status", "")).strip()
+    if kind == "Pass":
         return "Pass"
-    if "fail" in lowered or "error" in lowered:
+    if kind.startswith("Fail") or kind == "Inconclusive":
         return "Failed"
-    if lowered and lowered <= _NON_PASS_EXPECTED:
-        return "Non-pass expected"
     return "Mixed"
 
 
@@ -112,14 +93,9 @@ def _summary_payload(
 
 
 def _summarise(case_results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Aggregate pass / fail / not_supported / error counts across bands."""
-    counter: Counter[str] = Counter()
+    """Count cases by status."""
     diagnostic_counter: Counter[str] = Counter()
     for case in case_results:
-        for key in _BAND_KEYS:
-            v = _verdict(str(case.get(key, "")))
-            if v:
-                counter[v] += 1
         diagnostic = str(case.get("diagnostic_status", "")).strip()
         if diagnostic:
             diagnostic_counter[diagnostic] += 1
@@ -127,11 +103,6 @@ def _summarise(case_results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     pass_rate = _pass_rate(suite_counts)
     return {
         "total_cases": len(case_results),
-        "pass": counter.get("pass", 0),
-        "fail": counter.get("fail", 0),
-        "not_supported": counter.get("not_supported", 0)
-        + counter.get("not supported", 0),
-        "error": counter.get("error", 0),
         "diagnostic_status": dict(diagnostic_counter),
         **suite_counts,
         "pass_rate": pass_rate,
@@ -163,11 +134,7 @@ def _suite_timing_rows(
     rows: list[dict[str, str]] = []
     if isinstance(raw_rows, Sequence) and not isinstance(raw_rows, (str, bytes)):
         for item in raw_rows:
-            if not isinstance(item, Mapping):
-                continue
             metric = str(item.get("metric", item.get("label", ""))).strip()
-            if not metric:
-                continue
             started_at = str(item.get("started_at", "")).strip()
             finished_at = str(item.get("finished_at", "")).strip()
             duration = _format_duration(item.get("duration_seconds"))
@@ -194,11 +161,8 @@ def _suite_timing_rows(
     ]
     duration_total = 0.0
     for case in case_results:
-        value = case.get("case_duration_seconds")
-        if value is None:
-            continue
         try:
-            duration_total += float(value or 0.0)
+            duration_total += float(case.get("case_duration_seconds") or 0)
         except (TypeError, ValueError):
             continue
     if started_values or finished_values or duration_total > 0:
@@ -243,7 +207,8 @@ class IReporter(Protocol):
         case_results: Sequence[Mapping[str, Any]],
         meta: Mapping[str, Any],
         output_path: Path,
-    ) -> Path: ...
+    ) -> Path:
+        """Write the report to *output_path* and return its path."""
 
 
 # ---------------------------------------------------------------------------
@@ -266,7 +231,6 @@ class MarkdownReporter:
         self._write_version_manifest(lines, meta)
         self._write_timing(lines, meta, case_results)
         self._write_suite_summary(lines, summary)
-        self._write_hybrid_summary(lines, summary)
         self._write_summary_table(lines, case_results)
         self._write_per_case_timing(lines, case_results)
         self._write_case_details(lines, case_results)
@@ -282,10 +246,9 @@ class MarkdownReporter:
         lines.append(f"# {title}")
         lines.append("")
         lines.append(f"- **Date**: {meta.get('date', datetime.now(timezone.utc).strftime('%Y-%m-%d'))}")
-        for key in ("tester", "testbed", "dut_model", "firmware_version", "plugin"):
-            if key in meta:
-                label = key.replace("_", " ").title()
-                lines.append(f"- **{label}**: {meta[key]}")
+        for key in [k for k, v in meta.items() if isinstance(v, str) and k not in ("title", "date", "output_stem")]:
+            label = key.replace("_", " ").title()
+            lines.append(f"- **{label}**: {meta[key]}")
         lines.append("")
 
     @staticmethod
@@ -302,89 +265,21 @@ class MarkdownReporter:
         lines.append("")
 
     @staticmethod
-    def _write_hybrid_summary(
-        lines: list[str],
-        summary: Mapping[str, Any],
-    ) -> None:
-        """Render the WiFi LLAPI hybrid band/category summary table.
-
-        No-ops gracefully when *summary* lacks a ``band_category`` sequence.
-        """
-        band_category = summary.get("band_category")
-        if not band_category or not isinstance(band_category, (list, tuple)):
-            return
-
-        lines.append("## WiFi LLAPI Hybrid summary")
-        lines.append("")
-        lines.append(
-            "| Band | Category | Total | Tested | Pass | Fail"
-            " | To be confirmed | Not Supported | Skip | Pass Rate |"
-        )
-        lines.append(
-            "|------|----------|-------|--------|------|------"
-            "|--------------|---------------|------|-----------|"
-        )
-        bucket_totals = summary.get("bucket_totals") or {}
-
-        def _row_md(band_label: str, category: str, data: Mapping[str, Any]) -> str:
-            return (
-                f"| {band_label} | {category} | {data.get('total_items', 0)}"
-                f" | {data.get('tested_items', 0)} | {data.get('pass', 0)}"
-                f" | {data.get('fail', 0)} | {data.get('to_be_tested', 0)}"
-                f" | {data.get('not_supported', 0)} | {data.get('skip', 0)}"
-                f" | {_format_percent(data.get('pass_rate'))} |"
-            )
-
-        def _emit_total(band_key: str) -> None:
-            total = bucket_totals.get(band_key)
-            if not total:
-                return
-            lines.append(_row_md(_BAND_LABELS.get(band_key, band_key), "**TOTAL**", total))
-
-        prev_key: str | None = None
-        for row in band_category:
-            band_key = str(row.get("band_key", ""))
-            # 'WiFi.Other' is the categoriser's catch-all fallback; hide it when
-            # empty (no xlsx Summary counterpart). Any non-zero count still rolls
-            # into the per-band TOTAL below. Mirrors the HTML reporter.
-            if str(row.get("category", "")) == "WiFi.Other" and not row.get(
-                "total_items"
-            ):
-                continue
-            if prev_key is not None and band_key != prev_key:
-                _emit_total(prev_key)
-            band_label = (
-                row.get("band_label")
-                or row.get("band")
-                or row.get("band_key")
-                or ""
-            )
-            lines.append(_row_md(band_label, row.get("category", ""), row))
-            prev_key = band_key
-        if prev_key is not None:
-            _emit_total(prev_key)
-        lines.append("")
-
-    @staticmethod
     def _write_summary_table(
         lines: list[str],
         case_results: Sequence[Mapping[str, Any]],
     ) -> None:
         lines.append("## Summary")
         lines.append("")
-        header = "| case_id | source_row | result_5g | result_6g | result_24g | diagnostic_status | comment |"
-        sep = "|---------|------------|-----------|-----------|------------|-------------------|---------|"
+        header = "| case_id | diagnostic_status | comment |"
+        sep = "|---------|-------------------|---------|"
         lines.append(header)
         lines.append(sep)
         for case in case_results:
             cid = case.get("case_id", "")
-            row = case.get("source_row", "")
-            r5 = case.get("result_5g", "")
-            r6 = case.get("result_6g", "")
-            r24 = case.get("result_24g", "")
             diagnostic = case.get("diagnostic_status", "")
             comment = case.get("comment", "")
-            lines.append(f"| {cid} | {row} | {r5} | {r6} | {r24} | {diagnostic} | {comment} |")
+            lines.append(f"| {cid} | {diagnostic} | {comment} |")
         lines.append("")
 
     @staticmethod
@@ -423,17 +318,6 @@ class MarkdownReporter:
             f"{summary.get('failed_cases', 0)} | "
             f"{summary.get('other_cases', 0)} | "
             f"`{_format_percent(summary.get('pass_rate'))}` |"
-        )
-        lines.append("")
-        lines.append("| total_cases | pass_bands | fail_bands | not_supported_bands | error_bands |")
-        lines.append("| --- | --- | --- | --- | --- |")
-        lines.append(
-            "| "
-            f"{summary.get('total_cases', 0)} | "
-            f"{summary.get('pass', 0)} | "
-            f"{summary.get('fail', 0)} | "
-            f"{summary.get('not_supported', 0)} | "
-            f"{summary.get('error', 0)} |"
         )
         lines.append("")
 
@@ -486,36 +370,18 @@ class MarkdownReporter:
                 lines.append(output)
                 lines.append("```")
                 lines.append("")
-            # Log references
-            dut_lines = case.get("dut_log_lines", "")
-            sta_lines = case.get("sta_log_lines", "")
-            if dut_lines or sta_lines:
-                lines.append("**Log Reference**")
-                lines.append("")
-                if dut_lines:
-                    lines.append(f"- DUT: `{dut_lines}`")
-                if sta_lines:
-                    lines.append(f"- STA: `{sta_lines}`")
-                lines.append("")
             # Emit any extra keys not yet rendered
             shown = {
                 "case_id",
-                "source_row",
                 "executed_test_command",
                 "command_output",
-                "result_5g",
-                "result_6g",
-                "result_24g",
                 "comment",
                 "tester",
-                "dut_log_lines",
-                "sta_log_lines",
             }
             extras = {k: v for k, v in case.items() if k not in shown}
-            if extras:
-                for k, v in extras.items():
-                    lines.append(f"- **{k}**: {v}")
-                lines.append("")
+            for k, v in extras.items():
+                lines.append(f"- **{k}**: {v}")
+            lines.append("")
             lines.append("</details>")
             lines.append("")
 

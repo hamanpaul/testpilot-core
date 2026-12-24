@@ -1,0 +1,18 @@
+id: sdk-newer
+name: sdk-newer
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    api_version: '2.1'
+  args: []
+  files: {}
+expect:
+  exit: 2
+  hooks: []
+  output:
+  - requested SDK API version 2.1
+  - upgrade testpilot-core

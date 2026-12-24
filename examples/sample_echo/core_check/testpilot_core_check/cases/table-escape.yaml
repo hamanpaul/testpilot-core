@@ -1,0 +1,17 @@
+id: table-escape
+name: table-escape
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    cases:
+    - x|y
+  args: []
+  files: {}
+expect:
+  exit: 0
+  report:
+  - '| x\|y | 0.0 s'

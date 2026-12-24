@@ -13,7 +13,7 @@ def wheel_names(tmp_path_factory):
 
 
 def test_wheel_has_skill_and_no_run_bundles(wheel_names):
-    assert any("testpilot/_skills/testpilot-normal-test" in n for n in wheel_names)
+    assert any("testpilot/_skills/testpilot-plugin-authoring" in n for n in wheel_names)
     # no runtime report bundle dirs (e.g. reports/20260627_…) leaked in
     assert not any("/reports/" in n and any(seg[:1].isdigit() for seg in n.split("/")) for n in wheel_names)
 

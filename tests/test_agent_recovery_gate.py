@@ -2,11 +2,6 @@
 
 from __future__ import annotations
 
-from testpilot.core.azure_auth import (
-    AzureAgentRuntime,
-    AzureAgentState,
-    AzureAgentStatus,
-)
 from testpilot.core.remediation import tier2_support
 
 
@@ -35,8 +30,3 @@ def test_tier2_support_requires_both_plugin_overrides_and_policy() -> None:
     assert tier2_support(_ContextOnlyPlugin(), _policy()).reason == "plugin_executor_unavailable"
     assert tier2_support(_Tier2Plugin(), _policy(tier2_enabled=False)).reason == "tier2_policy_disabled"
     assert tier2_support(_Tier2Plugin(), _policy()).supported is True
-
-
-def test_no_agent_runtime_is_never_tier2_ready() -> None:
-    runtime = AzureAgentRuntime(AzureAgentStatus(AzureAgentState.DISABLED_NO_KEY))
-    assert runtime.status.ready is False

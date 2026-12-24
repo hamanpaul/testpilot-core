@@ -1,16 +1,16 @@
 # TestPilot Versioning and Release Flow
 
-This document defines the repository-level versioning and release process for TestPilot Core. It describes the current wheel-based GitHub Release flow and the managed QC/TEST installation model.
+How TestPilot Core is versioned, released and installed.
 
 ## 1. Versioning policy
 
 TestPilot uses Semantic Versioning with git tags in the form `vX.Y.Z`.
 
-- **Major (`X`)**: breaking operator-facing or plugin-SDK changes.
+- **Major (`X`)**: breaking operator-facing or plugin SDK changes. The first one is 1.0.0, which carries SDK 2.0.
 - **Minor (`Y`)**: backward-compatible features such as new commands, SDK additions, reporting capabilities, runtime features, or supported workflows.
 - **Patch (`Z`)**: backward-compatible fixes, documentation corrections, test improvements, and release automation maintenance.
 
-The plugin SDK contract has its own `testpilot.api.API_VERSION` (`major.minor`) and is intentionally separate from the package release version. A package patch/minor release does not necessarily imply an SDK API change.
+The plugin SDK has its own `testpilot.api.API_VERSION` (`major.minor`) and is intentionally separate from the package release version. A package patch/minor release does not necessarily imply an SDK API change.
 
 ## 2. Canonical version sources
 
@@ -52,16 +52,14 @@ Prepare releases in a dedicated branch and PR:
    python3 -m policy_check.changelog collate --version X.Y.Z --date YYYY-MM-DD
    ```
 
-   The collator folds `changelog.d/*.md` into a dated `## [X.Y.Z]` section and clears the fragment directory. Supported fragment groups include `feat`, `fix`, `refactor`, `perf`, `change`, `remove`, `deprecate`, and `security`; `chore` is not a valid fragment type, so use `change` for maintenance entries that belong in release notes.
+   The collator folds `changelog.d/*.md` into a dated `## [X.Y.Z]` section and clears the fragment directory. Fragment types are `feat`, `fix`, `refactor`, `perf`, `change`, `docs`, `remove`, `deprecate`, and `security`; `chore` is not a valid fragment type, so use `change` for maintenance entries that belong in release notes.
 4. Keep a fresh empty `## [Unreleased]` section at the top of `CHANGELOG.md` for readability.
 5. Update README / docs / AGENTS if supported workflows, operator guidance, SDK behavior, or release rules changed.
 6. Run the repository test suite and policy/preflight checks.
 7. Open the release PR with the `release:vX.Y.Z` label. Use `skip-changelog` on the release-prep PR because the pending fragments have already been moved into the dated release section.
 8. Merge the release PR into `main`.
 
-Source landing and artifact publication are separate: merging an API feature
-publishes source on `main`, while only the later tag-triggered release job
-builds and publishes an installable wheel.
+Merging does not publish. Only the tag starts the job that builds and publishes the wheel.
 
 ### v0.4.0
 
@@ -86,19 +84,27 @@ After the release PR is merged:
 1. Create tag `vX.Y.Z` on the merged `main` commit.
 2. Push the tag.
 3. `.github/workflows/release.yml` runs the project policy gate and release validation.
-4. The release job verifies tag/version consistency, runs tests, builds the wheel, creates the GitHub Release, and uploads the wheel asset.
+4. The release job verifies tag/version consistency, runs the tests, builds the wheel, checks its installed size, creates the GitHub Release and uploads the wheel.
 
 GitHub Releases are the canonical published release surface. `CHANGELOG.md` remains the curated in-repository history.
 
-### Current published artifact
+### What is published
 
-The release workflow publishes a Python wheel for `testpilot-core` to the corresponding GitHub Release. It does not currently publish TestPilot Core to a public Python package index.
+The release job publishes one Python wheel on the GitHub Release. Core is not on a public package index.
 
-The repository also contains a managed installer used by the maintainer's current QC/TEST deployment profile. That installer resolves the core and the plugin repositories listed in `install-manifest.yaml`; it may therefore require credentials for non-public plugin repositories declared by that manifest.
+The job creates the release with `--latest=false`: an installed 0.3.x follows GitHub's "Latest" when it updates, and its plugins cannot run on SDK 2.0. After the release is published:
 
-The current managed online flow resolves the newest release compatible with the declared SDK contract where applicable. `serialwrap` is separately pinned because it does not use the TestPilot plugin SDK compatibility contract.
+1. Raise `core.version` in `install-manifest.yaml` on `main`. New installations read that file from the default branch, so never raise it before the wheel exists.
+2. When the plugins in use have releases for SDK 2.0, mark the release as latest: `gh release edit vX.Y.Z --latest`.
 
-`testpilot --update REF` currently accepts a `REF` argument for interface compatibility, but cross-version targeting is not implemented; the command reinstalls/reconciles the currently resolved manifest-managed set. Do not document it as a working way to select an arbitrary historical release.
+### What an installation gets
+
+`scripts/install.sh` and `testpilot --update` install what a manifest names:
+
+- **core**: the release in `core.version`; without that field the latest release.
+- **plugins**: only those the manifest lists. The default manifest lists none. A plugin without a `version` gets its newest release that fits the core.
+
+`testpilot --update REF` takes `install-manifest.yaml` from that git ref instead of the default branch. An older core than the installed one is refused, with or without REF. An installation with plugins has a manifest of its own; name it for an update too: `TESTPILOT_MANIFEST=<file> testpilot --update`. REF is then not used, and the file decides alone, so it can also go back to an older core. A private plugin repository needs a read token in `TESTPILOT_INSTALL_TOKEN`.
 
 ## 6. Release gates
 
@@ -113,22 +119,17 @@ Do not tag a release until all of the following are true:
 - the manifest API-compatibility gate passes
 - the offline installer integration gate passes in CI
 
-The repository CI currently includes the core test suite, a real install/discovery/run smoke for `examples/sample_echo`, release-governance tests, manifest SDK compatibility checks, and an offline installer integration smoke.
+CI runs the test suite, the agent sandbox, `examples/sample_echo` and its `core_check` with a control case and an independent judge, the installed size and the dependency list, the manifest compatibility check and an offline installation.
 
 ## 7. Managed-install validation
-
-For a managed installation, use:
 
 ```bash
 testpilot --verify-install
 ```
 
-The managed installer and `--update` path are separate from ordinary plugin development. Plugin developers can use the core package with an independently installed plugin, or use path mode to run a plugin checkout directly:
+The installer builds a new environment next to the old one and runs this check before it lets the old one go. A failed installation leaves the old environment in use.
 
-```bash
-testpilot /path/to/my_plugin --help
-testpilot /path/to/my_plugin
-```
+For a machine without network, build a bundle on a networked Linux machine of the same architecture and Python version with `bash scripts/build-bundle.sh`, and install it with `bash scripts/install.sh --offline <bundle>.tar.gz`.
 
 ## 8. Hotfixes
 

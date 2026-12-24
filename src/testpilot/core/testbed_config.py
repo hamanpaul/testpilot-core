@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import re
 from pathlib import Path
@@ -16,24 +17,22 @@ class TestbedConfig:
     """解析 testbed.yaml，提供裝置設定與變數替換。"""
     __test__ = False
 
-    def __init__(self, config_path: Path | str) -> None:
-        self.path = Path(config_path)
+    def __init__(self, config_path: Path | str | None) -> None:
+        self.path = None if config_path is None else Path(config_path)
+        self.source_text: str | None = None
         self._raw: dict[str, Any] = {}
         self._data: dict[str, Any] = {}
         self._variables: dict[str, str] = {}
         self.load()
 
     def load(self) -> None:
-        if not self.path.exists():
-            log.warning("testbed config not found: %s", self.path)
+        if self.path is None or not self.path.exists():  # the run record says so
             return
-        with open(self.path, "r", encoding="utf-8") as f:
-            raw = yaml.safe_load(f)
+        self.source_text = self.path.read_text(encoding="utf-8")
+        raw = yaml.safe_load(io.StringIO(self.source_text))  # from a stream, so an error quotes no line
         self._raw = raw if isinstance(raw, dict) else {}
-        self._data = self._raw.get("testbed", self._raw)
-        self._variables = {
-            k: str(v) for k, v in self._data.get("variables", {}).items()
-        }
+        self._data = self._raw.get("testbed", self._raw) or {}  # a key without a value is None
+        self._variables = {k: str(v) for k, v in (self._data.get("variables") or {}).items()}
 
     @property
     def raw(self) -> dict[str, Any]:

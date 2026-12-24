@@ -13,6 +13,8 @@ from dataclasses import asdict, dataclass, field, is_dataclass
 from typing import Any, Callable, Mapping, Sequence
 
 from testpilot.core.advisory import AdvisoryCollector, AdvisoryOutput
+from testpilot.core.case_utils import detached
+from testpilot.core.cleanup_result import has_unknown_transport_outcome
 from testpilot.core.hook_policy import HookContext, HookResult
 from testpilot.core.tier2_recovery import (
     Tier2PlanValidationError,
@@ -23,6 +25,7 @@ from testpilot.core.tier2_recovery import (
     sanitize_tier2_value,
 )
 from testpilot.core.plugin_base import PluginBase
+from testpilot.core.results import OutcomeUnknown, declared_evidence
 
 log = logging.getLogger(__name__)
 
@@ -31,9 +34,6 @@ log = logging.getLogger(__name__)
 class Tier2Support:
     supported: bool
     reason: str = ""
-
-    def to_dict(self) -> dict[str, Any]:
-        return {"supported": self.supported, "reason": self.reason}
 
 
 def tier2_support(plugin: Any, remediation_policy: Mapping[str, Any]) -> Tier2Support:
@@ -144,9 +144,7 @@ class RemediationPlanner:
                 continue
             seen_case_categories.add(key)
 
-            action = self._advisory_to_action(advisory)
-            if action is not None:
-                plan.actions.append(action)
+            plan.actions.append(self._advisory_to_action(advisory))
 
         # Mark failed cases with no advisories for manual review
         advised_cases = {a.case_id for a in collector.all}
@@ -162,7 +160,7 @@ class RemediationPlanner:
 
         return plan
 
-    def _advisory_to_action(self, advisory: AdvisoryOutput) -> RemediationAction | None:
+    def _advisory_to_action(self, advisory: AdvisoryOutput) -> RemediationAction:
         """Map an advisory output to a remediation action."""
         category_to_type = {
             "configuration": "config_change",
@@ -201,7 +199,6 @@ class FailureSnapshot:
     category: str = "inconclusive"
     reason_code: str = ""
     device: str = ""
-    band: str = ""
     command: str = ""
     output: str = ""
     evidence: list[str] = field(default_factory=list)
@@ -218,7 +215,6 @@ class RuntimeRemediationAction:
     executor_key: str
     description: str = ""
     device: str = ""
-    band: str = ""
     params: dict[str, Any] = field(default_factory=dict)
     safety_class: str = "safe_env"
     source: str = "builtin-fallback"
@@ -278,9 +274,25 @@ def _as_mapping(value: Any) -> dict[str, Any]:
     return {}
 
 
+def _certain(result: Any) -> Any:
+    """Return what a hook returned, or raise when it declares an unknown outcome."""
+    evidence = declared_evidence(result)
+    if has_unknown_transport_outcome(evidence):
+        unknown = OutcomeUnknown(str(_as_mapping(result).get("comment") or ""))
+        unknown.transport_result = evidence
+        raise unknown
+    return result
+
+
+def _executed_actions(result: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The actions a repair reports, safe to keep whatever the plugin put there."""
+    actions = sanitize_tier2_value(result.get("actions"))
+    return [dict(item) for item in actions if isinstance(item, Mapping)] if isinstance(actions, list) else []
+
+
 def _public_case_semantics(case: Mapping[str, Any]) -> dict[str, Any]:
     """Return the plugin-visible case definition without runtime scratch fields."""
-    return deepcopy(
+    return detached(
         {
             str(key): value
             for key, value in case.items()
@@ -312,7 +324,6 @@ def _coerce_failure_snapshot(
         category=str(data.get("category", default_category) or default_category),
         reason_code=str(data.get("reason_code", "") or ""),
         device=str(data.get("device", "") or ""),
-        band=str(data.get("band", "") or ""),
         command=str(data.get("command", "") or ""),
         output=str(data.get("output", "") or ""),
         evidence=[str(item) for item in data.get("evidence", []) if str(item).strip()],
@@ -330,7 +341,6 @@ def _coerce_runtime_action(raw: Any, *, default_source: str) -> RuntimeRemediati
         executor_key=executor_key,
         description=str(data.get("description", "") or ""),
         device=str(data.get("device", "") or ""),
-        band=str(data.get("band", "") or ""),
         params=dict(params) if isinstance(params, Mapping) else {},
         safety_class=str(data.get("safety_class", "safe_env") or "safe_env"),
         source=str(data.get("source", default_source) or default_source),
@@ -469,8 +479,18 @@ class RuntimeRemediationCoordinator:
             dict(item) for item in state["remediation_history"]
         ]
         data["failure_snapshot"] = state.get("failure_snapshot")
-        data["tier2_audit"] = [dict(item) for item in state["tier2_audit"]]
+        data["tier2_audit"] = [item.to_dict() for item in state["tier2_audit"]]
         data["agent_recovered"] = bool(state["agent_recovered"])
+
+    def _stop_unknown(
+        self, state: dict[str, Any], data: dict[str, Any], evidence: Any, why: str
+    ) -> HookResult:
+        """A repair hook cannot tell what its command did, so the engine stops the run."""
+        data["transport_result"] = evidence
+        self._project_state(state, data)
+        return HookResult(
+            proceed=False, advice="command outcome unknown" + (f": {why}" if why else "")
+        )
 
     def handle_pre_case(self, ctx: HookContext, data: dict[str, Any]) -> HookResult:
         state = self._case_state(ctx.case_id)
@@ -481,26 +501,14 @@ class RuntimeRemediationCoordinator:
         self._project_state(state, data)
         return HookResult()
 
-    def _consume_last_tier1(
-        self,
-        state: dict[str, Any],
-        *,
-        attempt_index: int,
-        env_gate_passed: bool,
-    ) -> None:
-        last = state.get("last_tier1")
-        if not isinstance(last, Mapping):
+    def _consume_last_tier1(self, state: dict[str, Any], *, env_gate_passed: bool) -> None:
+        last = state["last_tier1"]
+        if last is None:
             return
-        if int(last.get("attempt_index", -1)) != attempt_index:
-            return
-        history_index = self._policy_int(last.get("history_index"), -1)
-        if 0 <= history_index < len(state["remediation_history"]):
-            state["remediation_history"][history_index][
-                "core_verify_after"
-            ] = env_gate_passed
+        state["remediation_history"][last["history_index"]]["core_verify_after"] = env_gate_passed
         if env_gate_passed:
             state["tier1_failure_streak"] = 0
-        elif not bool(last.get("counted", False)):
+        elif not last["counted"]:
             self._record_tier1_failure(state, reason="core verify_env failed")
         state["last_tier1"] = None
 
@@ -565,15 +573,10 @@ class RuntimeRemediationCoordinator:
         data["failure_snapshot"] = snapshot.to_dict()
         eligible = snapshot.category in {"environment", "session"}
 
-        self._consume_last_tier1(
-            state,
-            attempt_index=ctx.attempt_index,
-            env_gate_passed=not eligible,
-        )
+        self._consume_last_tier1(state, env_gate_passed=not eligible)
         if not eligible:
             state["pending_decision"] = None
             state["tier1_failure_streak"] = 0
-            state["last_tier1"] = None
             self._project_state(state, data)
             return HookResult(advice=snapshot.comment)
 
@@ -592,11 +595,15 @@ class RuntimeRemediationCoordinator:
             self._project_state(state, data)
             return HookResult(advice="tier-2 escalation ready")
 
-        decision = self._request_tier1_decision(
-            case=case,
-            snapshot=snapshot,
-            runner=ctx.runner,
-        )
+        try:
+            decision = self._request_tier1_decision(
+                case=case,
+                snapshot=snapshot,
+                runner=ctx.runner,
+            )
+        except OutcomeUnknown as exc:
+            state["pending_decision"] = None
+            return self._stop_unknown(state, data, exc.transport_result, str(exc))
         if decision is None or not decision.approved:
             state["pending_decision"] = None
             if self.tier2_enabled:
@@ -664,17 +671,20 @@ class RuntimeRemediationCoordinator:
                     reason="tier-1 executor reported failure",
                 )
             state["last_tier1"] = {
-                "attempt_index": ctx.attempt_index,
                 "history_index": history_index,
                 "counted": explicit_failure,
             }
             state["pending_decision"] = None
             data["remediation_trace_entry"] = trace_entry.to_dict()
+            if "transport_result" in execution:
+                return self._stop_unknown(
+                    state, data, execution["transport_result"], execution["comment"]
+                )
             if execution.get("abort_run") is True:
                 data["abort_run"] = True
                 data["abort_reason"] = execution["abort_reason"]
                 self._project_state(state, data)
-                return HookResult(proceed=False, advice=execution["abort_reason"])
+                return HookResult(proceed=False)  # the engine checks the reason and shows it
 
         if (
             self.tier2_enabled
@@ -693,7 +703,12 @@ class RuntimeRemediationCoordinator:
                     proceed=False,
                     advice=snapshot.comment,
                 )
-            return self._run_tier2(ctx=ctx, data=data, case=case, state=state)
+            try:
+                return self._run_tier2(ctx=ctx, data=data, case=case, state=state)
+            except OutcomeUnknown as exc:
+                audit = state["tier2_audit"][-1]
+                audit.status, audit.error = "failed", "command outcome unknown"
+                return self._stop_unknown(state, data, exc.transport_result, str(exc))
 
         self._project_state(state, data)
         return HookResult(
@@ -707,11 +722,7 @@ class RuntimeRemediationCoordinator:
     def handle_post_case(self, ctx: HookContext, data: dict[str, Any]) -> HookResult:
         state = self._case_state(ctx.case_id)
         if bool(data.get("verdict", False)):
-            self._consume_last_tier1(
-                state,
-                attempt_index=ctx.attempt_index,
-                env_gate_passed=True,
-            )
+            self._consume_last_tier1(state, env_gate_passed=True)
         self._project_state(state, data)
         return HookResult()
 
@@ -722,19 +733,18 @@ class RuntimeRemediationCoordinator:
         snapshot: FailureSnapshot,
         runner: Mapping[str, Any],
     ) -> RemediationDecision | None:
-        builtin = getattr(self.plugin, "build_remediation_decision", None)
-        if not callable(builtin):
-            return None
         plugin_case = deepcopy(dict(case))
         semantics_before = _public_case_semantics(plugin_case)
         try:
-            raw_decision = builtin(
+            raw_decision = self.plugin.build_remediation_decision(
                 plugin_case,
                 snapshot,
                 self.topology,
                 runner=dict(runner),
                 remediation_policy=dict(self.policy),
             )
+        except OutcomeUnknown:
+            raise
         except Exception:
             log.warning(
                 "tier-1 deterministic decision failed for %s",
@@ -792,22 +802,19 @@ class RuntimeRemediationCoordinator:
         case: Mapping[str, Any],
         decision: RemediationDecision,
     ) -> dict[str, Any]:
-        execute = getattr(self.plugin, "execute_remediation", None)
-        if not callable(execute):
-            return {
-                "success": False,
-                "verify_after": None,
-                "comment": "plugin does not support live remediation execution",
-                "actions": [],
-            }
         plugin_case = deepcopy(dict(case))
         semantics_before = _public_case_semantics(plugin_case)
         try:
-            result = execute(
-                plugin_case,
-                deepcopy(decision),
-                self.topology,
+            result = _certain(
+                self.plugin.execute_remediation(plugin_case, deepcopy(decision), self.topology)
             )
+        except OutcomeUnknown as exc:
+            return {
+                "success": False,
+                "comment": str(exc),
+                "actions": [],
+                "transport_result": exc.transport_result,
+            }
         except Exception as exc:
             log.warning(
                 "remediation execution failed for %s error_type=%s",
@@ -823,29 +830,29 @@ class RuntimeRemediationCoordinator:
                 ),
                 "actions": [],
             }
+        result_map = _as_mapping(result)
+        abort = {
+            "abort_run": result_map.get("abort_run") is True,
+            "abort_reason": str(sanitize_tier2_value(result_map.get("abort_reason") or "remediation_readiness_failed")),
+        }
         if _public_case_semantics(plugin_case) != semantics_before:
             return {
                 "success": False,
                 "verify_after": False,
                 "comment": "tier-1 executor attempted to mutate test semantics",
                 "actions": [],
+                **abort,
             }
-        result_map = _as_mapping(result)
         raw_verify_after = result_map.get("verify_after")
         verify_after = (
             raw_verify_after if isinstance(raw_verify_after, bool) else None
         )
         return {
             "success": bool(result_map.get("success", False)),
-            "abort_run": result_map.get("abort_run") is True,
-            "abort_reason": str(sanitize_tier2_value(result_map.get("abort_reason") or "remediation_readiness_failed")),
+            **abort,
             "verify_after": verify_after,
             "comment": str(result_map.get("comment", "") or ""),
-            "actions": [
-                dict(item)
-                for item in result_map.get("actions", [])
-                if isinstance(item, Mapping)
-            ],
+            "actions": _executed_actions(result_map),
         }
 
     def _run_tier2(
@@ -880,6 +887,7 @@ class RuntimeRemediationCoordinator:
             if isinstance(self.tier2_policy.get("_warnings"), list)
             else [],
         )
+        state["tier2_audit"].append(audit)
         log.info(
             "tier-2 escalation case=%s invocation=%d/%d",
             ctx.case_id,
@@ -887,23 +895,10 @@ class RuntimeRemediationCoordinator:
             self.tier2_max_invocations,
         )
 
-        build_context = getattr(
-            self.plugin,
-            "build_tier2_remediation_context",
-            None,
-        )
-        if not callable(build_context):
-            return self._skip_tier2_before_execution(
-                ctx=ctx,
-                data=data,
-                state=state,
-                audit=audit,
-                error="plugin does not support tier-2 remediation context",
-            )
         context_case = deepcopy(dict(case))
         context_semantics = _public_case_semantics(context_case)
         try:
-            raw_context = build_context(
+            raw_context = self.plugin.build_tier2_remediation_context(
                 context_case,
                 snapshot,
                 self.topology,
@@ -922,6 +917,8 @@ class RuntimeRemediationCoordinator:
                 failure=snapshot.to_dict(),
                 tier1_failures=state["tier1_failure_streak"],
             )
+        except OutcomeUnknown:
+            raise
         except Exception as exc:
             return self._skip_tier2_before_execution(
                 ctx=ctx,
@@ -935,14 +932,6 @@ class RuntimeRemediationCoordinator:
         audit.prompt = prompt_payload.prompt
         audit.truncated = prompt_payload.truncated
 
-        if self.tier2_requester is None:
-            return self._skip_tier2_before_execution(
-                ctx=ctx,
-                data=data,
-                state=state,
-                audit=audit,
-                error="tier-2 requester is unavailable",
-            )
         state["agent_recovered"] = True
         try:
             raw_response = self.tier2_requester(prompt_payload.prompt, context.to_dict())
@@ -980,24 +969,18 @@ class RuntimeRemediationCoordinator:
             [item.get("executor_key", "") for item in plan.get("actions", [])],
         )
 
-        execute = getattr(self.plugin, "execute_tier2_remediation", None)
-        if not callable(execute):
-            return self._fail_tier2(
-                ctx=ctx,
-                data=data,
-                state=state,
-                audit=audit,
-                error="plugin does not support tier-2 remediation execution",
-            )
         execution_case = deepcopy(dict(case))
         semantics_before = _public_case_semantics(execution_case)
         try:
-            raw_execution = execute(
-                execution_case,
-                deepcopy(plan),
-                self.topology,
+            execution = _as_mapping(
+                _certain(
+                    self.plugin.execute_tier2_remediation(
+                        execution_case, deepcopy(plan), self.topology
+                    )
+                )
             )
-            execution = _as_mapping(raw_execution)
+        except OutcomeUnknown:
+            raise
         except Exception as exc:
             return self._fail_tier2(
                 ctx=ctx,
@@ -1024,13 +1007,15 @@ class RuntimeRemediationCoordinator:
         verify_error = ""
         try:
             gate_passed = bool(
-                self.plugin.verify_env(verify_case, topology=self.topology)
+                _certain(self.plugin.verify_env(verify_case, topology=self.topology))
             )
             if _public_case_semantics(verify_case) != verify_semantics:
                 gate_passed = False
                 verify_error = (
                     "tier-2 verify_env attempted to mutate test semantics"
                 )
+        except OutcomeUnknown:
+            raise
         except Exception as exc:
             gate_passed = False
             verify_error = (
@@ -1046,15 +1031,8 @@ class RuntimeRemediationCoordinator:
         audit.status = "verified" if gate_passed else "failed"
         if verify_error:
             audit.error = safe_verify_error
-        state["tier2_audit"].append(audit.to_dict())
 
-        raw_actions = execution.get("actions", [])
-        safe_actions = sanitize_tier2_value(raw_actions)
-        executed_actions = (
-            [dict(item) for item in safe_actions if isinstance(item, Mapping)]
-            if isinstance(safe_actions, list)
-            else []
-        )
+        executed_actions = _executed_actions(execution)
         log.info(
             "tier-2 execution case=%s actions=%s success=%s",
             ctx.case_id,
@@ -1117,7 +1095,6 @@ class RuntimeRemediationCoordinator:
             "executed": False,
             "error": "tier-2 flow halted before plugin executor",
         }
-        state["tier2_audit"].append(audit.to_dict())
         state["tier2_disabled_for_case"] = True
         state["tier1_failure_streak"] = 0
         self._project_state(state, data)
@@ -1144,7 +1121,6 @@ class RuntimeRemediationCoordinator:
             "executed": False,
             "error": "tier-2 flow halted before deterministic verify_env",
         }
-        state["tier2_audit"].append(audit.to_dict())
         failure = self._tier2_failure_snapshot(
             ctx,
             safe_error,

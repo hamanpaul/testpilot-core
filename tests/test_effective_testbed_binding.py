@@ -7,20 +7,10 @@ from typing import Any
 
 import pytest
 
-from testpilot.api import CaptureRolePlanRequest
-from testpilot.core.azure_auth import AzureAgentRuntime, AzureAgentState, AzureAgentStatus
 from testpilot.core.orchestrator import Orchestrator
 from testpilot.core.plugin_base import PluginBase
 from testpilot.core.run_loop import run as run_core_loop
-from testpilot.core.run_start_gate import (
-    PrepareRunAfterCaptureContext,
-    PrepareRunGateOutcome,
-    PrepareRunGateResult,
-    RunCapability,
-)
 from testpilot.core.testbed_config import TestbedConfig
-from testpilot.runtime import serialwrap_backend as backend_module
-from testpilot.runtime.serialwrap_log_binding import SerialwrapLogBinding
 
 
 class _StopBeforeCapture(Exception):
@@ -45,7 +35,7 @@ class _Reporter:
 
 
 class _Plugin(PluginBase):
-    api_version = "1.6"
+    api_version = "2.0"
 
     @property
     def name(self) -> str:
@@ -68,19 +58,6 @@ class _Plugin(PluginBase):
         return True
 
 
-class _StrictPlugin(_Plugin):
-    required_run_capabilities = frozenset({RunCapability.STRICT_CAPTURE_BINDING})
-    capture_role_plan_request = CaptureRolePlanRequest(roles=("dut",))
-
-    def prepare_run_after_capture(
-        self,
-        prepared: Any,
-        context: PrepareRunAfterCaptureContext,
-    ) -> PrepareRunGateResult:
-        del prepared, context
-        return PrepareRunGateResult(PrepareRunGateOutcome.ACCEPTED, "verified")
-
-
 def _make_orchestrator(
     tmp_path: Path,
     plugin: PluginBase,
@@ -96,7 +73,6 @@ def _make_orchestrator(
         project_root=project_root,
         plugins_dir=project_root / "plugins",
         config_path=selected_config,
-        agent_runtime=AzureAgentRuntime(AzureAgentStatus(AzureAgentState.DISABLED_NO_KEY)),
     )
     orchestrator.loader = _Loader(plugin)  # type: ignore[assignment]
     return orchestrator
@@ -306,101 +282,6 @@ def test_direct_run_loop_binds_exact_config_before_plugin_preparation(
     assert events == ["bind_testbed_config", "bind_project_root", "prepare_run"]
 
 
-@pytest.mark.parametrize("entry", ["public", "direct"])
-def test_unsupported_strict_plugin_is_rejected_before_config_binding(
-    tmp_path: Path,
-    entry: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    events: list[str] = []
-    provider_calls: list[str] = []
-
-    class UnsupportedApi10Client:
-        def __init__(self, binary: str, socket: str) -> None:
-            assert binary == "/fake/serialwrap"
-            assert socket == "unix:///tmp/testpilot-fake.sock"
-
-        def call(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
-            provider_calls.append(action)
-            assert action == "capabilities"
-            assert payload == {}
-            return {
-                "ok": True,
-                "features": {
-                    "capture_binding_provider": {
-                        "feature": "capture_binding_provider",
-                        "api_version": "1.0",
-                        "schema_version": "1",
-                        "supported": True,
-                    }
-                },
-            }
-
-    class Plugin(_StrictPlugin):
-        def bind_testbed_config(self, topology: Any) -> None:
-            del topology
-            events.append("bind_testbed_config")
-
-        def prepare_run(self, case_ids: Any) -> Any:
-            del case_ids
-            events.append("prepare_run")
-            raise AssertionError("strict provider rejection must happen first")
-
-    plugin = Plugin()
-    if entry == "public":
-        config_path = tmp_path / "selected-strict-testbed.yaml"
-        config_path.write_text(
-            "testbed:\n"
-            "  name: selected\n"
-            "  devices:\n"
-            "    dut:\n"
-            "      transport: serial\n"
-            "      selector: COM0\n"
-            "      expected_device_by_id: /dev/fake-dut\n"
-            "      profile: generic-console\n",
-            encoding="utf-8",
-        )
-        monkeypatch.setattr(
-            backend_module,
-            "resolve_serialwrap_log_binding",
-            lambda *args, **kwargs: SerialwrapLogBinding(
-                enabled=True,
-                binary="/fake/serialwrap",
-                socket="unix:///tmp/testpilot-fake.sock",
-                binary_source="device_config",
-                socket_source="device_config",
-                device_count=1,
-            ),
-        )
-        monkeypatch.setattr(
-            backend_module,
-            "SerialwrapCaptureBindingClient",
-            UnsupportedApi10Client,
-        )
-        orchestrator = _make_orchestrator(tmp_path, plugin, config_path=config_path)
-        payload = orchestrator.run("fake", ["D001"])
-    else:
-        orchestrator = SimpleNamespace(
-            root=tmp_path,
-            config=object(),
-            plugins_dir=tmp_path / "plugins",
-            loader=_Loader(plugin),
-            run_backend=object(),
-        )
-        payload = run_core_loop(orchestrator, "fake", ["D001"], None)
-
-    assert payload["status"] == "aborted"
-    expected_reason = (
-        "capture_provider_unsupported"
-        if entry == "public"
-        else "capture_capability_unavailable"
-    )
-    assert payload["run_abort"]["reason_code"] == expected_reason
-    assert payload["run_abort"]["capture_status"] == "not_started"
-    assert events == []
-    assert provider_calls == (["capabilities"] if entry == "public" else [])
-
-
 def test_public_binding_exception_is_sanitized_before_runner_or_io(
     tmp_path: Path,
 ) -> None:
@@ -433,7 +314,6 @@ def test_public_binding_exception_is_sanitized_before_runner_or_io(
 
     assert payload["status"] == "aborted"
     assert payload["run_abort"]["reason_code"] == "testbed_config_binding_failed"
-    assert payload["run_abort"]["capture_status"] == "not_started"
     assert payload["run_abort"]["executed_case_count"] == 0
     assert events == ["bind_testbed_config"]
     assert secret_detail not in json.dumps(payload)
@@ -476,6 +356,5 @@ def test_direct_binding_exception_stops_before_root_binding_and_preparation(
 
     assert payload["status"] == "aborted"
     assert payload["run_abort"]["reason_code"] == "testbed_config_binding_failed"
-    assert payload["run_abort"]["capture_status"] == "not_started"
     assert events == ["bind_testbed_config"]
     assert secret_detail not in json.dumps(payload)

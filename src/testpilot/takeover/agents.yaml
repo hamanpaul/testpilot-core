@@ -1,0 +1,55 @@
+# One entry per supported CLI. A new model is a change here, not in code.
+#
+# effort:     the highest the model takes
+# reports:    how the CLI's own output names that model (prefix); empty when it does not say.
+#             copilot only repeats what was asked for
+# expires:    where the credential file keeps its expiry; empty when it has none or it is not known
+# qualified:  "<version> <model> <effort>" that passed `testpilot agent-check`; anything else is refused
+claude:
+  model: fable
+  effort: max
+  reports: claude-fable
+  hosts: [api.anthropic.com]
+  credential: .claude/.credentials.json
+  expires: claudeAiOauth.expiresAt
+  qualified: []
+codex:
+  model: gpt-6.3-astra
+  effort: max
+  reports: ""
+  hosts: [chatgpt.com]
+  credential: .codex/auth.json
+  expires: tokens.access_token
+  qualified: []
+copilot:
+  model: claude-opus-4.8
+  effort: max
+  reports: claude-opus-4.8
+  hosts: [api.github.com, api.individual.githubcopilot.com]
+  credential: .copilot/config.json
+  expires: ""
+  qualified: []
+pi:
+  model: anthropic/claude-fable-5-2
+  effort: max
+  reports: claude-fable-5-2
+  hosts: [api.anthropic.com]
+  credential: .pi/agent/auth.json
+  expires: anthropic.expires
+  qualified: []
+grok:
+  model: grok-4.7
+  effort: xhigh
+  reports: grok-4.7
+  hosts: [cli-chat-proxy.grok.com]
+  credential: .grok/auth.json
+  expires: ""
+  qualified: []
+agy:
+  model: gemini-4-neon
+  effort: xhigh
+  reports: gemini-4-neon
+  hosts: [daily-cloudcode-pa.googleapis.com, www.googleapis.com]  # the second one checks the login at every start
+  credential: .gemini/antigravity-cli/antigravity-oauth-token
+  expires: token.expiry
+  qualified: []

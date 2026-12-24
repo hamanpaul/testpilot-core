@@ -1,7 +1,10 @@
 from __future__ import annotations
+
 from dataclasses import dataclass, field
 from pathlib import Path
+
 import yaml
+
 
 @dataclass(frozen=True)
 class Core:
@@ -22,20 +25,10 @@ class Plugin:
     private: bool = True
 
 @dataclass(frozen=True)
-class Serialwrap:
-    # serialwrap has no SDK API contract, so it stays pinned: version required.
-    repo: str
-    version: str
-    private: bool = False
-
-@dataclass(frozen=True)
 class InstallManifest:
     core: Core
     plugins: list[Plugin] = field(default_factory=list)
-    serialwrap: Serialwrap | None = None
-    def selected(self, specs: list[str] | None) -> list[Plugin]:
-        if not specs:
-            return list(self.plugins)
+    def selected(self, specs: list[str]) -> list[Plugin]:
         out: list[Plugin] = []
         for spec in specs:
             name, _, ver = spec.partition("@")
@@ -77,19 +70,6 @@ def load_manifest(path: str | Path) -> InstallManifest:
             version=_opt_version(p),
             private=p.get("private", True),
         )
-        for p in data.get("plugins", [])
+        for p in data.get("plugins") or []
     ]
-    sw = data.get("serialwrap")
-    serialwrap = None
-    if sw:
-        if sw.get("version") is None:
-            raise ValueError(
-                "serialwrap must declare a pinned 'version' in install-manifest.yaml "
-                "(serialwrap is not flow-latest)"
-            )
-        serialwrap = Serialwrap(
-            repo=sw["repo"],
-            version=str(sw["version"]),
-            private=sw.get("private", False),
-        )
-    return InstallManifest(core=core, plugins=plugins, serialwrap=serialwrap)
+    return InstallManifest(core=core, plugins=plugins)

@@ -1,0 +1,28 @@
+id: interrupted
+name: interrupted
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    cases:
+    - a
+    - b
+    - c
+    b.execute_step: SIGINT
+  args: []
+  files: {}
+expect:
+  exit: 130
+  status:
+  - interrupted
+  rows:
+  - - a
+    - 1
+    - Pass
+    - ''
+  report:
+  - '- Not run: b, c'
+  - '- Status: interrupted'

@@ -86,38 +86,27 @@ def _capture_transport_sources(*values: Any) -> tuple[list[dict[str, Any]], bool
 
     while pending:
         value = pending.popleft()
-        if isinstance(value, BaseException):
-            if id(value) in seen:
-                continue
-            seen.add(id(value))
-            keepalive.append(value)
-            for name in ("result", "transport_result"):
-                try:
-                    static_value = getattr_static(value, name, _MISSING)
-                except Exception:
-                    static_value = _MISSING
-                    unreadable = True
-                try:
-                    child = getattr(value, name, _MISSING)
-                except Exception:
-                    unreadable = True
-                    continue
-                if child is _MISSING:
-                    if static_value is not _MISSING:
-                        unreadable = True
-                    continue
-                if isinstance(child, Mapping):
-                    pending.append(child)
+        if not isinstance(value, (BaseException, Mapping)) or id(value) in seen:
             continue
-
-        if not isinstance(value, Mapping) or id(value) in seen:
-            continue
-        if len(sources) >= _MAX_TRANSPORT_RECEIPT_NODES:
+        if len(seen) >= _MAX_TRANSPORT_RECEIPT_NODES:
             unreadable = True
             break
 
         seen.add(id(value))
         keepalive.append(value)
+        if isinstance(value, BaseException):
+            for name in ("result", "transport_result"):
+                try:
+                    child = getattr(value, name, _MISSING)
+                except Exception:
+                    unreadable = True
+                    continue
+                if child is _MISSING and getattr_static(value, name, _MISSING) is not _MISSING:
+                    unreadable = True  # the attribute exists, but reading it raised AttributeError
+                if isinstance(child, Mapping):
+                    pending.append(child)
+            continue
+
         source: dict[str, Any] = {}
         for name in (*_TRANSPORT_WRAPPER_FIELDS, *_TRANSPORT_FIELD_ORDER):
             try:
@@ -208,15 +197,11 @@ def _fail_closed_receipt(evidence: dict[str, Any]) -> dict[str, Any]:
     return evidence
 
 
-def _is_unknown_evidence(evidence: Mapping[str, Any]) -> bool:
-    return _receipt_source_is_uncertain(evidence)
-
-
 def has_unknown_transport_outcome(*values: Any) -> bool:
     """Find uncertain evidence; unreadable or excessive receipt graphs fail closed."""
     sources, unreadable = _capture_transport_sources(*values)
     evidence, invalid_field = _project_transport_sources(sources)
-    return unreadable or invalid_field or _is_unknown_evidence(evidence)
+    return unreadable or invalid_field or _receipt_source_is_uncertain(evidence)
 
 
 def project_transport_evidence(*values: Any) -> dict[str, Any]:
@@ -296,10 +281,7 @@ def normalize_cleanup_result(value: Any) -> dict[str, Any] | None:
         return dict(_INVALID_RESULT)
     # Flatten recognized wrappers into allowlisted scalar evidence before dropping
     # the raw wrapper objects.
-    try:
-        transport_result = _project_wrapped_transport_result(raw_transport_result)
-    except Exception:
-        return dict(_INVALID_RESULT)
+    transport_result = _project_wrapped_transport_result(raw_transport_result)
     if transport_result is None:
         return dict(_INVALID_RESULT)
     unknown_transport_outcome = has_unknown_transport_outcome(transport_result)

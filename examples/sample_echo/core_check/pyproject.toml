@@ -1,0 +1,13 @@
+[project]
+name = "testpilot-core-check"
+version = "0.1.0"
+description = "Checks testpilot-core itself; needs no hardware"
+requires-python = ">=3.11"
+dependencies = ["testpilot-core==1.0.0"]
+
+[project.entry-points."testpilot.plugins"]
+core_check = "testpilot_core_check.plugin:Plugin"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

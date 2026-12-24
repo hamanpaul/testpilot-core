@@ -12,7 +12,6 @@ from typing import Any, Mapping
 import pytest
 
 from testpilot.core import run_loop
-from testpilot.core.case_planning import CasePlanningResult
 from testpilot.core.execution_engine import ExecutionEngine
 from testpilot.core.hook_policy import HookContext, HookDispatcher, HookPolicyConfig, HookResult
 from testpilot.core.plugin_base import PluginBase
@@ -597,7 +596,7 @@ class _RunLoopProjectionPlugin(_ProjectionPlugin):
         cases[0]["id"] = "D171"
         cases[1]["id"] = "D172"
         self.events.append(("prepare_run", "D171,D172"))
-        return PreparedRun(cases=cases, artifacts={}, no_io=True)
+        return PreparedRun(cases=cases, artifacts={})
 
     def capture_dut_firmware_version(
         self, config: Any, cases: list[dict[str, Any]]
@@ -642,10 +641,10 @@ def test_post_case_unknown_transport_aborts_before_later_case_io(
         events.append(("select", case_id))
         return {"provider": "stub", "model": "test"}, {"selected": "stub"}
 
-    def plan_case(**kwargs: Any) -> CasePlanningResult:
+    def plan_case(**kwargs: Any) -> Any:
         case_id = kwargs["case"]["id"]
         events.append(("plan", case_id))
-        return CasePlanningResult(status="skipped_no_agent")
+        return None
 
     def build_execution_engine(**kwargs: Any) -> None:
         case_id = kwargs["case_id"]
@@ -687,8 +686,6 @@ def test_post_case_unknown_transport_aborts_before_later_case_io(
     retry = plugin.run_result.cases[0].retry
     assert events == [
         ("prepare_run", "D171,D172"),
-        ("select", "D171"),
-        ("plan", "D171"),
         ("build_engine", "D171"),
         ("setup", "D171"),
         ("verify", "D171"),

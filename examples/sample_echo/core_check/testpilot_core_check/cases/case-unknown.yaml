@@ -1,0 +1,19 @@
+id: case-unknown
+name: case-unknown
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do: {}
+  args:
+  - --case
+  - nope
+  files: {}
+expect:
+  exit: 2
+  hooks: []
+  rows: []
+  output:
+  - 'no such case: nope'

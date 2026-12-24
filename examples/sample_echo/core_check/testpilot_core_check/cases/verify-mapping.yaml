@@ -1,0 +1,22 @@
+id: verify-mapping
+name: verify-mapping
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    verify_env:
+      ok: false
+  args: []
+  files: {}
+expect:
+  exit: 1
+  rows:
+  - - a
+    - 1
+    - Fail
+    - FailConfig
+  status:
+  - ok

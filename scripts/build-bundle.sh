@@ -51,6 +51,7 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+SELECTED_PLUGINS="${SELECTED_PLUGINS//[[:space:]]/,}"
 
 # ── Default manifest to repo root ─────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -74,96 +75,54 @@ ARCH="$(uname -m)"
 # ── Parse manifest ────────────────────────────────────────────────────────────
 info "Parsing manifest: ${MANIFEST_PATH}"
 
-PARSE_SCRIPT="$(mktemp /tmp/tp_bundle_parse.XXXXXX.py)"
-trap 'rm -f "$PARSE_SCRIPT"' EXIT
-
-cat > "$PARSE_SCRIPT" << 'PYEOF'
+# The same text as in install.sh, which has to stay a single file.
+PARSED="$(python3 - "$MANIFEST_PATH" <<'PY'
 import re, sys
+section, core, plugins = "", {}, []
+for line in open(sys.argv[1], encoding="utf-8-sig"):
+    line = re.sub(r"(^|\s)#.*", "", line).rstrip()
+    top = re.match(r"([\w-]+):\s*(.*)", line)
+    item = re.match(r"""\s*(-\s+)?([\w-]+):\s*["']?([^\s"']*)""", line)
+    understood = item or line in ("", "---")
+    if top:
+        section, understood = top.group(1), top.group(2) in ("", "[]")
+    elif section == "core" and item:
+        core[item.group(2)] = item.group(3)
+    elif section == "plugins" and item:
+        if item.group(1):
+            plugins.append({})
+        understood = plugins
+        if plugins:
+            plugins[-1][item.group(2)] = item.group(3)
+    if not understood and section in ("", "core", "plugins"):
+        sys.exit("not understood: " + line.strip())
+print("CORE_REPO=" + core.get("repo", ""))
+print("CORE_VERSION=" + core.get("version", ""))
+for plugin in plugins:
+    print("PLUGIN=" + "|".join(plugin.get(key, "") for key in ("name", "repo", "version")))
+PY
+)" || fail "Cannot read the install manifest: ${MANIFEST_PATH}"
 
-manifest_path = sys.argv[1]
-text = open(manifest_path).read()
-
-section = None
-core = {}
-plugins = []
-cur_plugin = {}
-serialwrap = {}
-
-for raw_line in text.split('\n'):
-    line = raw_line
-
-    if re.match(r'^core:', line):
-        if cur_plugin:
-            plugins.append(cur_plugin); cur_plugin = {}
-        section = 'core'; continue
-    if re.match(r'^plugins:', line):
-        if cur_plugin:
-            plugins.append(cur_plugin); cur_plugin = {}
-        section = 'plugins'; continue
-    if re.match(r'^serialwrap:', line):
-        if cur_plugin:
-            plugins.append(cur_plugin); cur_plugin = {}
-        section = 'serialwrap'; continue
-
-    if section == 'core':
-        m = re.match(r'\s+repo:\s+(\S+)', line)
-        if m: core['repo'] = m.group(1)
-        m = re.match(r'\s+version:\s+["\']?([0-9][^\s"\']*)["\']?', line)
-        if m: core['version'] = m.group(1)
-
-    elif section == 'plugins':
-        m = re.match(r'\s+-\s+name:\s+(\S+)', line)
-        if m:
-            if cur_plugin: plugins.append(cur_plugin)
-            cur_plugin = {'name': m.group(1)}
-            continue
-        if cur_plugin:
-            m = re.match(r'\s+repo:\s+(\S+)', line)
-            if m: cur_plugin['repo'] = m.group(1)
-            m = re.match(r'\s+version:\s+["\']?([0-9][^\s"\']*)["\']?', line)
-            if m: cur_plugin['version'] = m.group(1)
-
-    elif section == 'serialwrap':
-        m = re.match(r'\s+repo:\s+(\S+)', line)
-        if m: serialwrap['repo'] = m.group(1)
-        m = re.match(r'\s+version:\s+["\']?([0-9][^\s"\']*)["\']?', line)
-        if m: serialwrap['version'] = m.group(1)
-
-if cur_plugin:
-    plugins.append(cur_plugin)
-
-print(f"CORE_REPO={core.get('repo','')}")
-print(f"CORE_VERSION={core.get('version','')}")
-for p in plugins:
-    print(f"PLUGIN={p.get('name','')}|{p.get('repo','')}|{p.get('version','')}")
-if serialwrap:
-    print(f"SW_REPO={serialwrap.get('repo','')}")
-    print(f"SW_VERSION={serialwrap.get('version','')}")
-PYEOF
-
-PARSED="$(python3 "$PARSE_SCRIPT" "$MANIFEST_PATH")"
-
-CORE_REPO=""
+CORE_REPO="hamanpaul/testpilot-core"
 CORE_VERSION=""
-SERIALWRAP_REPO=""
-SERIALWRAP_VERSION=""
 declare -a PLUGIN_ENTRIES=()
 
 while IFS= read -r parsed_line; do
     case "$parsed_line" in
-        CORE_REPO=*)      CORE_REPO="${parsed_line#CORE_REPO=}" ;;
+        CORE_REPO=?*)     CORE_REPO="${parsed_line#CORE_REPO=}" ;;
         CORE_VERSION=*)   CORE_VERSION="${parsed_line#CORE_VERSION=}" ;;
         PLUGIN=*)         PLUGIN_ENTRIES+=("${parsed_line#PLUGIN=}") ;;
-        SW_REPO=*)        SERIALWRAP_REPO="${parsed_line#SW_REPO=}" ;;
-        SW_VERSION=*)     SERIALWRAP_VERSION="${parsed_line#SW_VERSION=}" ;;
     esac
 done <<< "$PARSED"
 
-[[ -n "$CORE_REPO" ]] || fail "Failed to parse core.repo from manifest"
+for wanted in ${SELECTED_PLUGINS//,/ }; do
+    printf '%s\n' "${PLUGIN_ENTRIES[@]:-}" | cut -d'|' -f1 | grep -qxF -- "${wanted%@*}" \
+        || fail "Plugin ${wanted%@*} is not in the install manifest. Bundle NOT produced."
+done
 
 # ── Helper: resolve a repo's latest release tag (sans leading v) ──────────────
 # core/plugins may be unpinned in the manifest: resolve latest at build time so
-# the bundle snapshots the current release set. serialwrap stays pinned.
+# the bundle snapshots the current release set.
 # Compatibility of the resolved set is enforced by the dry-run gate below and by
 # the post-install verify gate when the bundle is later installed offline.
 # Prints version on success; on failure prints to stderr and returns 1 (callers
@@ -243,11 +202,6 @@ if [[ -z "$CORE_VERSION" ]]; then
 fi
 info "Core: ${CORE_REPO} @ ${CORE_VERSION}"
 
-if [[ -n "$SERIALWRAP_REPO" ]]; then
-    [[ -n "$SERIALWRAP_VERSION" ]] \
-        || fail "serialwrap must be pinned in install-manifest.yaml (missing version)."
-    info "Serialwrap: ${SERIALWRAP_REPO} @ ${SERIALWRAP_VERSION} (pinned)"
-fi
 
 # Records "name|repo|version" for the resolved plugin set (provenance manifest).
 declare -a RESOLVED_PLUGINS=()
@@ -261,7 +215,7 @@ info "Staging dir: ${STAGE_DIR}"
 
 # Ensure stage dir is cleaned on failure (but NOT on success — we tar it)
 CLEANUP_STAGE=true
-trap 'if $CLEANUP_STAGE; then rm -rf "$STAGE_DIR"; fi; rm -f "$PARSE_SCRIPT"' EXIT
+trap 'if $CLEANUP_STAGE; then rm -rf "$STAGE_DIR"; fi' EXIT
 
 # ── Download release wheels (NEVER rebuild — hatchling is not byte-reproducible)
 _download_wheel() {
@@ -321,14 +275,9 @@ for plugin_entry in "${PLUGIN_ENTRIES[@]:-}"; do
     RESOLVED_PLUGINS+=("${pname}|${prepo}|${pver}")
 done
 
-# Serialwrap
-if [[ -n "$SERIALWRAP_REPO" && -n "$SERIALWRAP_VERSION" ]]; then
-    _download_wheel "$SERIALWRAP_REPO" "$SERIALWRAP_VERSION" "serialwrap"
-fi
-
 # ── Download third-party deps (binary only, for current platform) ─────────────
 # Resolve the third-party closure FROM the already-downloaded first-party wheels
-# (core + selected plugins + serialwrap) so pip honors THEIR pinned constraints.
+# (core + selected plugins) so pip honors THEIR pinned constraints.
 # Enumerating dep names by hand instead grabbed the latest of each — e.g. click
 # 8.4.x, which violates core's `click>=8.1,<8.4` and fails the dry-run gate.
 # --find-links lets the first-party wheels satisfy each other locally (they are
@@ -368,33 +317,6 @@ print(f"requirements.txt written ({len(lines)} entries)")
 PYEOF
 ok "requirements.txt generated: ${REQ_FILE}"
 
-# ── Copy packaged skill (if present in repo) ──────────────────────────────────
-SKILL_SRC="${REPO_ROOT}/skills/testpilot-normal-test"
-if [[ -d "$SKILL_SRC" ]]; then
-    info "Copying skill: testpilot-normal-test ..."
-    cp -r "$SKILL_SRC" "${STAGE_DIR}/testpilot-normal-test"
-    ok "Skill copied"
-else
-    warn "Skill not found at ${SKILL_SRC} (will not be included in bundle)"
-fi
-
-# ── Copy testbed.yaml.example (if present) ────────────────────────────────────
-# HARD-EXCLUDE configs/testbed.yaml (operator live config), root *.xlsx, compare-*
-TESTBED_EXAMPLE=""
-for candidate in \
-        "${REPO_ROOT}/plugins/wifi_llapi/testbed.yaml.example" \
-        "${REPO_ROOT}/testbed.yaml.example"; do
-    if [[ -f "$candidate" ]]; then
-        TESTBED_EXAMPLE="$candidate"
-        break
-    fi
-done
-if [[ -n "$TESTBED_EXAMPLE" ]]; then
-    info "Copying testbed.yaml.example ..."
-    cp "$TESTBED_EXAMPLE" "${STAGE_DIR}/testbed.yaml.example"
-    ok "testbed.yaml.example copied"
-fi
-
 # ── resolved-manifest.yaml — provenance of the exact versions this bundle pins ─
 info "Writing resolved-manifest.yaml (provenance) ..."
 {
@@ -410,11 +332,6 @@ info "Writing resolved-manifest.yaml (provenance) ..."
         echo "    repo: ${_rp_repo}"
         echo "    version: \"${_rp_ver}\""
     done
-    if [[ -n "$SERIALWRAP_REPO" ]]; then
-        echo "serialwrap:"
-        echo "  repo: ${SERIALWRAP_REPO}"
-        echo "  version: \"${SERIALWRAP_VERSION}\""
-    fi
 } > "${STAGE_DIR}/resolved-manifest.yaml"
 ok "resolved-manifest.yaml written"
 

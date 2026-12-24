@@ -217,14 +217,13 @@ class TestLiveRemediationDataclasses:
             case_id="D001",
             attempt_index=1,
             phase="verify_env",
-            comment="STA band baseline/connect failed",
+            comment="environment not ready",
             category="environment",
-            reason_code="sta_band_not_ready",
-            band="5g",
+            reason_code="not_ready",
         )
         payload = snapshot.to_dict()
         assert payload["case_id"] == "D001"
-        assert payload["band"] == "5g"
+        assert payload["reason_code"] == "not_ready"
 
     def test_remediation_decision_to_dict(self) -> None:
         decision = RemediationDecision(

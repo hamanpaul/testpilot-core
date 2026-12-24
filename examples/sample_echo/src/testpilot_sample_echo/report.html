@@ -1,0 +1,10 @@
+<!doctype html>
+<title>{{plugin_name}} {{overall}}</title>
+<h1>{{plugin_name}}: {{overall}} ({{status}})</h1>
+<p>{{plugin.note}}. {{rounds}}. {{reason}}</p>
+<table>
+<tr><th>Case</th><th>Kind</th><th>Duration</th><th>Round</th><th>Result</th><th>Type</th></tr>
+{{#rows}}
+<tr><td>{{case_id}}</td><td>{{plugin.kind}}</td><td>{{duration}}</td><td>{{round}}</td><td>{{result}}</td><td>{{result_type}}</td></tr>
+{{/rows}}
+</table>

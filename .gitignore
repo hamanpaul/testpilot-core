@@ -22,6 +22,7 @@ Thumbs.db
 
 # Secrets — never commit
 configs/testbed.yaml
+configs/testbed.yaml.bak
 .env
 .coverage
 
@@ -35,6 +36,7 @@ configs/testbed.yaml
 .copilot-testpilot.tags
 .superpowers/
 report.*.json
+/agent-check-*.json
 /*.xlsx
 /*.xls
 /*.xlsm

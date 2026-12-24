@@ -1,0 +1,18 @@
+id: control-must-fail
+name: control-must-fail
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    evaluate: false
+  args: []
+  files: {}
+expect:
+  rows:
+  - - a
+    - 1
+    - Pass
+    - ''

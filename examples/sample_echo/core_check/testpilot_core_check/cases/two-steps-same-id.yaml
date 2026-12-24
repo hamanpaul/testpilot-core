@@ -1,0 +1,24 @@
+id: two-steps-same-id
+name: two-steps-same-id
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    case:
+      steps:
+      - id: s
+      - id: s
+  args: []
+  files: {}
+expect:
+  exit: 1
+  rows:
+  - - a
+    - 1
+    - Fail
+    - FailConfig
+  report:
+  - two steps with id

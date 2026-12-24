@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from testpilot.core.cleanup_result import has_unknown_transport_outcome
 from testpilot.core.execution_engine import ExecutionEngine
 from testpilot.core.hook_policy import HookDispatcher, HookPolicyConfig, HookResult
 from testpilot.core.plugin_base import PluginBase
@@ -499,3 +501,21 @@ def test_direct_pipeline_ignores_stale_unknown_failure_snapshot() -> None:
     assert result.get("abort_run") is not True
     assert plugin.teardown_calls == 1
     assert case["_last_failure"]["metadata"]["outcome"] == "unknown"
+
+
+@pytest.mark.parametrize("fresh", [False, True], ids=["itself", "always-a-new-one"])
+def test_an_exception_that_is_its_own_receipt_ends(fresh: bool) -> None:
+    class Loop(Exception, Mapping):  # both an exception and a mapping
+        reads = 0
+        __getitem__ = {}.__getitem__
+        __iter__ = {}.__iter__
+        __len__ = {}.__len__
+
+        @property
+        def result(self) -> "Loop":
+            Loop.reads += 1
+            if Loop.reads > 1000:
+                pytest.fail("the receipt is followed without end")
+            return Loop() if fresh else self
+
+    assert has_unknown_transport_outcome(Loop()) is fresh  # too many to read counts as uncertain

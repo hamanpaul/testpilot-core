@@ -4,15 +4,13 @@ from __future__ import annotations
 
 from copy import deepcopy
 import inspect
-import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 import re
 from typing import Any
 
-from testpilot.core.case_utils import safe_float, safe_int, stringify_step_command
+from testpilot.core.case_utils import detached, safe_float, safe_int, stringify_step_command
 from testpilot.core.cleanup_result import (
     cleanup_exception_result,
     cleanup_failure_snapshot,
@@ -21,10 +19,21 @@ from testpilot.core.cleanup_result import (
     project_transport_evidence,
 )
 from testpilot.core.hook_policy import HookContext, HookDispatcher, HookResult
-from testpilot.core.runner_selector import RunnerSelector
+from testpilot.core.results import (
+    CONTRACT_REASON,
+    OutcomeUnknown,
+    PluginContractError,
+    check_step_result,
+    classify,
+    declared_evidence,
+    step_list,
+    strict_bool,
+)
 
 log = logging.getLogger(__name__)
+UNKNOWN_REASON = "command_outcome_unknown"
 
+RETRY_POLICY = "retry_then_fail_and_continue"
 _ABORT_REASON_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
 _DEFAULT_PLUGIN_ABORT_REASON = "plugin_failure_abort"
 _HOOK_CONTEXT_FIELDS = frozenset(
@@ -53,6 +62,13 @@ _FAILURE_HOOK_CONTROLS = frozenset(
         "abort_reason",
     }
 )
+
+
+def _text(exc: BaseException) -> str:
+    try:
+        return str(exc)
+    except Exception:
+        return type(exc).__name__
 
 
 class _HookPayloadProjectionError(Exception):
@@ -96,8 +112,11 @@ class ExecutionEngine:
         self,
         config: Any,
         hook_dispatcher: HookDispatcher | None = None,
+        takeover: Callable[[dict[str, Any], dict[str, Any]], Any] | None = None,
     ) -> None:
         self.config = config
+        # Asked once, inside the last allowed attempt, when the environment is not ready.
+        self.takeover = takeover
         self.hooks = hook_dispatcher or HookDispatcher()
 
     @staticmethod
@@ -150,9 +169,10 @@ class ExecutionEngine:
     ) -> dict[str, Any]:
         """Copy and validate one plugin-projected public hook envelope."""
         try:
-            envelope = deepcopy(
-                {"data": data, "context": self._hook_context_data(ctx)}
-            )
+            envelope = {
+                "data": detached(data),
+                "context": deepcopy(self._hook_context_data(ctx)),
+            }
             try:
                 inspect.getattr_static(type(plugin), "project_hook_payload")
             except AttributeError:
@@ -226,13 +246,20 @@ class ExecutionEngine:
                 or type(projected_result.get("advice")) is not str
             ):
                 raise _HookPayloadProjectionError()
+            # The projector may hide texts, but not that the run has to stop.
+            controls = returned_envelope["data"]
+            evidence = self._merge_transport_evidence(dispatch_data.get("transport_result"))
+            if self._unknown_outcome(evidence):
+                controls["transport_result"] = evidence
+            if dispatch_data.get("abort_run") is True:
+                controls["abort_run"] = True
             return _ProjectedHookDispatch(
                 result=HookResult(
                     proceed=projected_result["proceed"],
                     advice=projected_result["advice"],
                 ),
                 public_data=public_data,
-                returned_data=returned_envelope["data"],
+                returned_data=controls,
             )
         except _HookPayloadProjectionError:
             raise
@@ -260,10 +287,6 @@ class ExecutionEngine:
             return True, reason
         return True, _DEFAULT_PLUGIN_ABORT_REASON
 
-    @classmethod
-    def _transport_evidence(cls, value: Any) -> dict[str, Any]:
-        return cls._merge_transport_evidence(value)
-
     @staticmethod
     def _merge_transport_evidence(*values: Any) -> dict[str, Any]:
         """Project transport fields from all surfaces without losing uncertainty.
@@ -285,7 +308,7 @@ class ExecutionEngine:
         if not isinstance(failure, Mapping):
             return None
         expected_case_id = str(runtime_case.get("id", ""))
-        if failure.get("case_id") != expected_case_id:
+        if str(failure.get("case_id")) != expected_case_id:
             return None
         expected_attempt = runtime_case.get("_attempt_index", 1)
         failure_attempt = failure.get("attempt_index")
@@ -297,7 +320,7 @@ class ExecutionEngine:
             or failure_attempt != expected_attempt
         ):
             return None
-        return failure
+        return {**failure, "case_id": expected_case_id}
 
     @classmethod
     def _failure_snapshot_evidence(cls, runtime_case: Mapping[str, Any]) -> dict[str, Any]:
@@ -364,25 +387,6 @@ class ExecutionEngine:
             runner=dict(runner),
         )
 
-    @staticmethod
-    def _classify_diagnostic_status(
-        *,
-        verdict: bool,
-        remediation_history: list[dict[str, Any]],
-        failure_snapshot: dict[str, Any] | None,
-    ) -> str:
-        if verdict:
-            return "PassAfterRemediation" if remediation_history else "Pass"
-        snapshot = failure_snapshot or {}
-        category = str(snapshot.get("category", "")).strip().lower()
-        if category in {"environment", "session"}:
-            return "FailEnv"
-        if category in {"configuration", "config"}:
-            return "FailConfig"
-        if category in {"test", "semantic"}:
-            return "FailTest"
-        return "Inconclusive"
-
     def _dispatch_failure(
         self,
         *,
@@ -417,9 +421,9 @@ class ExecutionEngine:
         if result is not None:
             payload["result"] = dict(result)
         if exception is not None:
-            payload["exception"] = str(exception)
+            payload["exception"] = _text(exception)
         evidence = self._merge_transport_evidence(
-            result,
+            declared_evidence(result),
             exception,
             self._failure_snapshot_evidence(runtime_case),
         )
@@ -438,6 +442,8 @@ class ExecutionEngine:
                 dispatch.returned_data,
                 _FAILURE_HOOK_CONTROLS,
             )
+            if not dispatch.result.proceed:
+                returned_data["advice"] = dispatch.result.advice
 
         returned_evidence = self._merge_transport_evidence(
             returned_data.get("transport_result"),
@@ -456,6 +462,7 @@ class ExecutionEngine:
         attempt_index: int,
         attempt_timeout_seconds: float,
         runner: dict[str, Any],
+        takeover: Callable[[dict[str, Any], dict[str, Any]], Any] | None = None,
     ) -> dict[str, Any]:
         """Run setup → verify → steps → evaluate → teardown for one attempt."""
         commands: list[str] = []
@@ -470,12 +477,15 @@ class ExecutionEngine:
         skip_teardown = False
         cleanup_result: dict[str, Any] | None = None
         inflight_step = False
+        failed_phase = ""
+        step_id = ""
+        agent: dict[str, Any] | None = None
+        unknown_comment = "command outcome unknown"
 
-        runtime_case = dict(case)
+        runtime_case = deepcopy(case)
         # Runtime failure metadata belongs to one case attempt. A caller may
         # reuse or deserialize a case object containing stale scratch fields.
         runtime_case.pop("_last_failure", None)
-        runtime_case["_agent_runner"] = RunnerSelector.runner_summary(runner)
         runtime_case["_attempt_index"] = attempt_index
         runtime_case["_attempt_timeout_seconds"] = attempt_timeout_seconds
 
@@ -495,6 +505,7 @@ class ExecutionEngine:
             nonlocal plugin_abort_run
             nonlocal plugin_abort_reason
             nonlocal skip_teardown
+            nonlocal unknown_comment
             failure_payload = self._dispatch_failure(
                 plugin=plugin,
                 runtime_case=runtime_case,
@@ -525,56 +536,80 @@ class ExecutionEngine:
                     hook_reason if hook_abort else snapshot_reason
                 )
             skip_teardown = skip_teardown or snapshot_skip or unknown_outcome
+            # A comment the projector took out is private; never fall back to the raw one.
             projected_comment = failure_payload.get("comment")
-            if type(projected_comment) is str:
-                comment = projected_comment
+            comment = projected_comment if type(projected_comment) is str else ""
             if unknown_outcome:
                 comment = "command outcome unknown"
+                unknown_comment = failure_payload.get("advice") or unknown_comment
 
-        try:
-            setup_ok = bool(plugin.setup_env(runtime_case, topology=self.config))
-            transport_evidence = self._failure_snapshot_evidence(runtime_case)
+        def reason(default: str) -> str:
+            """The comment the plugin gave for this failure, else *default*."""
+            last_failure = runtime_case.get("_last_failure")
+            given = last_failure.get("comment") if isinstance(last_failure, dict) else ""
+            return str(given or default)
+
+        def gate(phase: str, call: Callable[[], Any], default_comment: str) -> bool:
+            """Call one True/False hook. What it declared about certainty is read first."""
+            nonlocal comment, failed_phase, transport_evidence, unknown_outcome
+            failed_phase = phase
+            returned = call()
+            transport_evidence = self._merge_transport_evidence(
+                transport_evidence, declared_evidence(returned), self._failure_snapshot_evidence(runtime_case)
+            )
             unknown_outcome = self._unknown_outcome(transport_evidence)
             if unknown_outcome:
                 comment = "command outcome unknown"
                 dispatch_failure(
-                    phase="setup_env",
-                    reason=comment,
-                    result={"transport_result": transport_evidence},
+                    phase=phase, reason=comment, result={"transport_result": transport_evidence}
                 )
-            elif not setup_ok:
-                comment = "setup_env failed"
-                dispatch_failure(phase="setup_env", reason=comment)
+                return False
+            if strict_bool(phase, returned):
+                return True
+            comment = reason(default_comment)
+            dispatch_failure(phase=phase, reason=comment)
+            return False
 
-            env_ok = False
-            if setup_ok and not unknown_outcome:
-                verify_ok = bool(
-                    plugin.verify_env(runtime_case, topology=self.config)
+        def verify(default_comment: str) -> bool:
+            return gate(
+                "verify_env",
+                lambda: plugin.verify_env(runtime_case, topology=self.config),
+                default_comment,
+            )
+
+        try:
+            env_ok = gate(
+                "setup_env",
+                lambda: plugin.setup_env(runtime_case, topology=self.config),
+                "setup_env failed",
+            ) and verify("env_verify gate failed")
+            if not env_ok and takeover is not None and not (unknown_outcome or plugin_abort_run):
+                repair = takeover(
+                    runtime_case,
+                    {**(failure_payload.get("failure_snapshot") or {}), "phase": failed_phase, "comment": comment},
                 )
-                transport_evidence = self._merge_transport_evidence(
-                    transport_evidence,
-                    self._failure_snapshot_evidence(runtime_case),
-                )
-                unknown_outcome = self._unknown_outcome(transport_evidence)
-                if unknown_outcome:
-                    comment = "command outcome unknown"
-                    dispatch_failure(
-                        phase="verify_env",
-                        reason=comment,
-                        result={"transport_result": transport_evidence},
-                    )
-                elif not verify_ok:
-                    comment = "env_verify gate failed"
-                    dispatch_failure(phase="verify_env", reason=comment)
-                else:
-                    env_ok = True
+                if repair is not None:
+                    failed_phase = "verify_env"
+                    failure_payload = {}
+                    runtime_case.pop("_last_failure", None)
+                    comment = "" if repair.completed else f"agent take-over ended: {repair.end_reason}"
+                    agent = {**repair.summary(), "recovered": False}
+                    if repair.completed:
+                        agent["recovered"] = env_ok = verify("environment still not ready after agent take-over")
+                    if not env_ok and not unknown_outcome:
+                        failure_payload["failure_snapshot"] = {
+                            "case_id": str(runtime_case.get("id", "")),
+                            "attempt_index": attempt_index,
+                            "category": "environment",
+                            "reason_code": "agent_takeover_failed",
+                            "comment": comment,
+                        }
 
             step_results: dict[str, Any] = {}
-            raw_steps = runtime_case.get("steps", [])
-            steps = raw_steps if isinstance(raw_steps, list) else []
             if env_ok and not unknown_outcome:
-                for step in steps:
-                    step_data = dict(step) if isinstance(step, dict) else {"id": "step", "command": str(step)}
+                runtime_case.pop("_last_failure", None)  # the environment is ready, so an earlier probe is no reason
+                failed_phase = "execute_step"
+                for step_data in step_list(runtime_case):
                     step_id = str(step_data.get("id", "step"))
 
                     step_payload = dict(step_data)
@@ -598,7 +633,7 @@ class ExecutionEngine:
                     inflight_step = True
                     result = plugin.execute_step(runtime_case, step_payload, topology=self.config)
                     step_evidence = self._merge_transport_evidence(
-                        result,
+                        declared_evidence(result),
                         self._failure_snapshot_evidence(runtime_case),
                     )
                     if self._unknown_outcome(step_evidence):
@@ -622,7 +657,7 @@ class ExecutionEngine:
                         inflight_step = False
                         break
 
-                    step_results[step_id] = result
+                    step_results[step_id] = check_step_result(result)
                     post = self._dispatch_projected_hook(
                         plugin,
                         self._hook_ctx(
@@ -654,10 +689,10 @@ class ExecutionEngine:
                     )
                     inflight_step = False
 
-                    if not bool(result.get("success", False)):
-                        transport_evidence = self._transport_evidence(result)
+                    if not result["success"]:
+                        transport_evidence = self._merge_transport_evidence(declared_evidence(result))
                         unknown_outcome = self._unknown_outcome(transport_evidence)
-                        comment = f"step failed: {step_id}"
+                        comment = reason(f"step failed: {step_id}")
                         dispatch_failure(
                             phase="execute_step",
                             reason=comment,
@@ -667,31 +702,12 @@ class ExecutionEngine:
                         )
                         break
 
-                if not comment and not unknown_outcome:
-                    verdict = bool(plugin.evaluate(runtime_case, {"steps": step_results}))
-                    transport_evidence = self._merge_transport_evidence(
-                        transport_evidence,
-                        self._failure_snapshot_evidence(runtime_case),
+                else:
+                    verdict = gate(
+                        "evaluate",
+                        lambda: plugin.evaluate(runtime_case, {"steps": step_results}),
+                        "pass_criteria not satisfied",
                     )
-                    unknown_outcome = self._unknown_outcome(transport_evidence)
-                    if unknown_outcome:
-                        verdict = False
-                        comment = "command outcome unknown"
-                        dispatch_failure(
-                            phase="evaluate",
-                            reason=comment,
-                            result={"transport_result": transport_evidence},
-                        )
-                    elif not verdict:
-                        last_failure = runtime_case.get("_last_failure")
-                        if isinstance(last_failure, dict):
-                            comment = str(last_failure.get("comment") or "pass_criteria not satisfied")
-                        else:
-                            comment = "pass_criteria not satisfied"
-                        dispatch_failure(
-                            phase="evaluate",
-                            reason=comment,
-                        )
 
         except _HookPayloadProjectionError:
             unknown_outcome = unknown_outcome or self._unknown_outcome(
@@ -711,10 +727,22 @@ class ExecutionEngine:
                 plugin_abort_reason = "hook_payload_projection_failed"
             plugin_abort_run = True
             skip_teardown = True
-        except Exception as exc:  # pragma: no cover - defensive catch for runtime errors
-            transport_evidence = self._transport_evidence(exc)
+        except PluginContractError as exc:
+            failed_phase = "contract"
+            verdict = False
+            comment = f"{CONTRACT_REASON}: {exc}"
+            plugin_abort_run, plugin_abort_reason, skip_teardown = self._explicit_failure_abort(runtime_case)
+            if inflight_step:
+                commands.append(stringify_step_command(step_payload.get("command")))
+                outputs.append("")
+        except Exception as exc:
+            failed_phase = "exception"
+            transport_evidence = self._merge_transport_evidence(exc)
             unknown_outcome = self._unknown_outcome(transport_evidence)
-            comment = "command outcome unknown" if unknown_outcome else f"exception: {exc}"
+            if isinstance(exc, OutcomeUnknown):
+                agent = getattr(exc, "agent", agent)
+                unknown_comment += f": {_text(exc)}" if _text(exc) else ""
+            comment = "command outcome unknown" if unknown_outcome else f"exception: {_text(exc)}"
             try:
                 dispatch_failure(
                     phase="exception",
@@ -758,9 +786,16 @@ class ExecutionEngine:
                     cleanup_result = normalize_cleanup_result(
                         plugin.teardown(runtime_case, topology=self.config)
                     )
+                except OutcomeUnknown as exc:
+                    verdict, unknown_outcome = False, True
+                    unknown_comment += f": {_text(exc)}" if _text(exc) else ""
+                    transport_evidence = self._merge_transport_evidence(transport_evidence, exc)
                 except Exception:
-                    log.error("teardown raised for case %s", runtime_case.get("id", "?"))
                     cleanup_result = cleanup_exception_result()
+                if cleanup_result is not None or unknown_outcome:
+                    # After Ctrl-C the case gets no result, so this line is all that tells about the bench.
+                    why = cleanup_result["reason_code"] if cleanup_result else unknown_comment
+                    log.error("teardown of case %s failed: %s", runtime_case.get("id", "?"), why)
 
         if cleanup_result is not None:
             prior_failure = failure_payload.get("failure_snapshot")
@@ -838,7 +873,7 @@ class ExecutionEngine:
                 "metadata": transport_evidence,
             }
         if unknown_outcome:
-            comment = "command outcome unknown"
+            comment = unknown_comment
 
         cleanup_reason = (
             cleanup_result.get("reason_code")
@@ -857,6 +892,7 @@ class ExecutionEngine:
 
         return {
             "verdict": verdict,
+            "failed_phase": "" if verdict else "unknown" if unknown_outcome else failed_phase,
             "comment": comment,
             "commands": commands,
             "outputs": outputs,
@@ -865,7 +901,50 @@ class ExecutionEngine:
             "transport_result": transport_evidence,
             "abort_run": unknown_outcome or plugin_abort_run,
             "abort_reason": abort_reason,
+            "cleanup_result": cleanup_result,
+            "failed_step": step_id if failed_phase == "execute_step" else "",
+            "agent": agent,
         }
+
+    def run_single_attempt(self, plugin: Any, case: dict[str, Any]) -> dict[str, Any]:
+        """One attempt without retry, in the shape ``PluginBase.run_pipeline`` returns."""
+        steps = case.get("steps")
+        limit = self.attempt_timeout_seconds(
+            steps_count=len(steps) if isinstance(steps, list) else 0, attempt_index=1, execution_policy={}
+        )
+        attempt = self.execute_case_once(
+            plugin, case, attempt_index=1, attempt_timeout_seconds=limit, runner={}
+        )
+        payload = {key: attempt[key] for key in ("verdict", "comment", "commands", "outputs")}
+        if not attempt["abort_run"]:
+            return payload
+        evidence, snapshot = attempt["transport_result"], attempt["failure_snapshot"]
+        if attempt["cleanup_result"] is not None:
+            evidence = dict(attempt["cleanup_result"]["transport_result"])
+        elif attempt["abort_reason"] == UNKNOWN_REASON:
+            if attempt["failed_step"]:
+                payload["comment"] += f": {attempt['failed_step']}"
+            snapshot = {
+                "case_id": str(case.get("id", "")),
+                "attempt_index": 1,
+                "category": "environment",
+                "reason_code": UNKNOWN_REASON,
+                "comment": payload["comment"],
+                "transport_result": evidence,
+            }
+        payload.update(
+            abort_run=True,
+            abort_reason=attempt["abort_reason"],
+            transport_result=evidence,
+            failure_snapshot=snapshot,
+            diagnostic_status=classify(
+                verdict=False,
+                remediated=False,
+                failure_snapshot=snapshot,
+                failed_phase=attempt["failed_phase"],
+            ),
+        )
+        return payload
 
     def execute_with_retry(
         self,
@@ -876,12 +955,9 @@ class ExecutionEngine:
         execution_policy: dict[str, Any],
     ) -> RetryResult:
         """Execute a case with retry logic and return full attempt history."""
-        retry_cfg = execution_policy.get("retry", {})
-        if not isinstance(retry_cfg, dict):
-            retry_cfg = {}
-        max_attempts = max(1, safe_int(retry_cfg.get("max_attempts"), 1))
+        max_attempts = max(1, safe_int(execution_policy.get("retry", {}).get("max_attempts"), 1))
         failure_policy = str(
-            execution_policy.get("failure_policy", "retry_then_fail_and_continue")
+            execution_policy.get("failure_policy", RETRY_POLICY)
         )
 
         raw_steps = case.get("steps", [])
@@ -900,6 +976,7 @@ class ExecutionEngine:
         abort_reason = ""
         suppress_post_case = False
         pre_case_halted = False
+        failed_phase = ""
 
         # pre_case hook
         pre_case_payload = {
@@ -981,37 +1058,7 @@ class ExecutionEngine:
                         "abort_reason",
                     },
                 )
-                retry_evidence = self._merge_transport_evidence(
-                    retry_payload.get("transport_result"),
-                    retry_payload.get("failure_snapshot"),
-                    retry_payload.get("remediation_decision"),
-                    retry_payload.get("remediation_history"),
-                    retry_payload.get("remediation_trace_entry"),
-                    retry_payload.get("tier2_audit"),
-                )
-                if self._unknown_outcome(retry_evidence):
-                    abort_run = True
-                    abort_reason = "command_outcome_unknown"
-                    suppress_post_case = True
-                    final_verdict = False
-                    final_comment = "command outcome unknown"
-                    final_failure_snapshot = (
-                        retry_payload.get("failure_snapshot")
-                        if type(retry_payload.get("failure_snapshot")) is dict
-                        else final_failure_snapshot
-                    )
-                    if attempts:
-                        attempts[-1]["transport_result"] = (
-                            self._merge_transport_evidence(
-                                attempts[-1].get("transport_result"),
-                                retry_evidence,
-                            )
-                        )
-                        if final_failure_snapshot is not None:
-                            attempts[-1]["failure_snapshot"] = final_failure_snapshot
-                        attempts[-1]["abort_run"] = True
-                        attempts[-1]["abort_reason"] = "command_outcome_unknown"
-                    break
+                # Read first: the trace names the repair also when it stops the run.
                 raw_history = retry_payload.get("remediation_history")
                 if isinstance(raw_history, list):
                     remediation_history = [
@@ -1033,6 +1080,34 @@ class ExecutionEngine:
                 agent_recovered = bool(
                     retry_payload.get("agent_recovered", agent_recovered)
                 )
+                retry_evidence = self._merge_transport_evidence(
+                    retry_payload.get("transport_result"),
+                    retry_payload.get("failure_snapshot"),
+                    retry_payload.get("remediation_decision"),
+                    retry_payload.get("remediation_history"),
+                    retry_payload.get("remediation_trace_entry"),
+                    retry_payload.get("tier2_audit"),
+                )
+                if self._unknown_outcome(retry_evidence):
+                    abort_run = True
+                    abort_reason = "command_outcome_unknown"
+                    failed_phase = "unknown"
+                    suppress_post_case = True
+                    final_verdict = False
+                    final_comment = retry_dispatch.result.advice or "command outcome unknown"
+                    final_failure_snapshot = (
+                        retry_payload.get("failure_snapshot")
+                        if type(retry_payload.get("failure_snapshot")) is dict
+                        else final_failure_snapshot
+                    )
+                    attempts[-1]["transport_result"] = self._merge_transport_evidence(
+                        attempts[-1].get("transport_result"), retry_evidence
+                    )
+                    if final_failure_snapshot is not None:
+                        attempts[-1]["failure_snapshot"] = final_failure_snapshot
+                    attempts[-1]["abort_run"] = True
+                    attempts[-1]["abort_reason"] = "command_outcome_unknown"
+                    break
                 retry_failure = retry_payload.get("failure_snapshot")
                 if isinstance(retry_failure, dict):
                     final_failure_snapshot = dict(retry_failure)
@@ -1061,8 +1136,14 @@ class ExecutionEngine:
                 attempt_index=attempt_index,
                 attempt_timeout_seconds=timeout,
                 runner=runner,
+                takeover=(
+                    self.takeover
+                    if attempt_index == max_attempts or failure_policy != RETRY_POLICY
+                    else None
+                ),
             )
 
+            failed_phase = str(result.get("failed_phase", ""))
             final_verdict = bool(result.get("verdict", False))
             final_commands = [
                 item for item in result.get("commands", []) if type(item) is str
@@ -1077,11 +1158,14 @@ class ExecutionEngine:
             )
             if isinstance(result.get("failure_snapshot"), dict):
                 final_failure_snapshot = dict(result["failure_snapshot"])
+            elif not final_verdict:
+                final_failure_snapshot = None
+            agent = result.get("agent")
+            agent_recovered = agent_recovered or bool(agent and agent["recovered"])
 
             attempts.append({
                 "attempt": attempt_index,
                 "timeout_seconds": timeout,
-                "runner": RunnerSelector.runner_summary(runner),
                 "verdict": final_verdict,
                 "evaluation_verdict": "Pass" if final_verdict else "Fail",
                 "comment": final_comment,
@@ -1092,6 +1176,7 @@ class ExecutionEngine:
                 "transport_result": result.get("transport_result", {}),
                 "abort_run": result.get("abort_run") is True,
                 "abort_reason": str(result.get("abort_reason") or ""),
+                **({"agent": agent} if agent else {}),
             })
 
             if result.get("abort_run") is True:
@@ -1111,14 +1196,12 @@ class ExecutionEngine:
                 suppress_post_case = self._unknown_outcome(attempt_evidence) or (
                     abort_reason == "hook_payload_projection_failed"
                 )
-                if suppress_post_case and self._unknown_outcome(attempt_evidence):
-                    if abort_reason == "command_outcome_unknown":
-                        final_comment = "command outcome unknown"
                 break
             if final_verdict:
                 break
             should_retry = (
-                failure_policy == "retry_then_fail_and_continue"
+                failure_policy == RETRY_POLICY
+                and failed_phase != "contract"
                 and attempt_index < max_attempts
             )
             if not should_retry:
@@ -1133,10 +1216,11 @@ class ExecutionEngine:
             else:
                 final_comment = f"failed after {attempts_used}/{max_attempts} attempts"
 
-        diagnostic_status = self._classify_diagnostic_status(
+        diagnostic_status = classify(
             verdict=final_verdict,
-            remediation_history=remediation_history,
+            remediated=bool(remediation_history) or agent_recovered,
             failure_snapshot=final_failure_snapshot,
+            failed_phase=failed_phase,
         )
 
         if not suppress_post_case and not pre_case_halted:
@@ -1187,17 +1271,14 @@ class ExecutionEngine:
                 if self._unknown_outcome(post_case_evidence):
                     abort_run = True
                     abort_reason = "command_outcome_unknown"
+                    failed_phase = "unknown"
                     final_verdict = False
                     final_comment = "command outcome unknown"
-                    if attempts:
-                        attempts[-1]["transport_result"] = (
-                            self._merge_transport_evidence(
-                                attempts[-1].get("transport_result"),
-                                post_case_evidence,
-                            )
-                        )
-                        attempts[-1]["abort_run"] = True
-                        attempts[-1]["abort_reason"] = "command_outcome_unknown"
+                    attempts[-1]["transport_result"] = self._merge_transport_evidence(
+                        attempts[-1].get("transport_result"), post_case_evidence
+                    )
+                    attempts[-1]["abort_run"] = True
+                    attempts[-1]["abort_reason"] = "command_outcome_unknown"
                 elif post_case_payload.get("abort_run") is True:
                     abort_run = True
                     abort_reason = self._hook_abort_reason(post_case_payload)[1]
@@ -1217,13 +1298,14 @@ class ExecutionEngine:
                     tier2_audit = [
                         dict(item) for item in raw_tier2_audit if isinstance(item, dict)
                     ]
-                agent_recovered = bool(
-                    post_case_payload.get("agent_recovered", agent_recovered)
+                agent_recovered = agent_recovered or bool(
+                    post_case_payload.get("agent_recovered")
                 )
-        diagnostic_status = self._classify_diagnostic_status(
+        diagnostic_status = classify(
             verdict=final_verdict,
-            remediation_history=remediation_history,
+            remediated=bool(remediation_history) or agent_recovered,
             failure_snapshot=final_failure_snapshot,
+            failed_phase=failed_phase,
         )
 
         return RetryResult(
@@ -1241,12 +1323,4 @@ class ExecutionEngine:
             agent_recovered=agent_recovered,
             abort_run=abort_run,
             abort_reason=abort_reason,
-        )
-
-    @staticmethod
-    def write_case_trace(path: Path, payload: dict[str, Any]) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(payload, indent=2, ensure_ascii=False),
-            encoding="utf-8",
         )

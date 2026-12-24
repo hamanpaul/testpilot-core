@@ -1,0 +1,17 @@
+id: sdk-missing
+name: sdk-missing
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    api_version: ''
+  args: []
+  files: {}
+expect:
+  exit: 2
+  hooks: []
+  output:
+  - must declare api_version

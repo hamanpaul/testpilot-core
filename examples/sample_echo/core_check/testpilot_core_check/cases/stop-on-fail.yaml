@@ -1,0 +1,19 @@
+id: stop-on-fail
+name: stop-on-fail
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    evaluate: false
+  args:
+  - --repeat
+  - '5'
+  - --stop-on-fail
+  files: {}
+expect:
+  exit: 1
+  status:
+  - ok

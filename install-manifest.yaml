@@ -1,28 +1,18 @@
-# Repo registry + SDK API contract for the managed install.
-# core/plugins have NO pinned version: the installer/bundle builder resolve the
-# newest release that is API-compatible with the installed core (escape hatch:
-# `--plugins name@ver`, or add a `version:` here to pin a single component).
-# serialwrap has no API contract, so it stays pinned via `version:`.
+# What the managed installer installs by default.
+#
+# `core.version` is a published release. Raise it after the next release is
+# published, never before: every new installation reads this file from the
+# default branch.
+#
+# Plugins are listed by whoever installs them: copy this file, add
+#   plugins:
+#     - name: <plugin name>
+#       repo: <owner>/<repository>
+#       api_version: "2.0"
+#       version: "1.2.3"      # optional; without it the newest release that fits core
+# and run the installer with TESTPILOT_MANIFEST=<your file>.
 core:
   distribution: testpilot-core
-  repo: hamanpaul/testpilot-core
-  private: false             # public repo
-plugins:
-  - name: wifi_llapi
-    repo: hamanpaul/wifi_llapi
-    api_version: "1.4"        # minimum SDK contract core must satisfy
-    private: true
-  - name: brcm_fw_upgrade
-    repo: hamanpaul/brcm_fw_upgrade
-    api_version: "1.1"
-    private: true
-serialwrap:
-  repo: hamanpaul/serialwrap
-  # PINNED — no API contract; bump deliberately.
-  # This is one of TWO independent pins. The other is wifi_llapi's
-  # scripts/make-bundle.sh (SERIALWRAP_REF), which governs the OFFLINE bundle.
-  # Bump them together or the two install paths ship different clients —
-  # wifi_llapi #234 added a client/daemon drift check to --verify-install, and
-  # a stale pin here makes a fresh install trip that warning immediately.
-  version: "0.3.2"
+  version: "0.3.9"
   private: false
+plugins: []

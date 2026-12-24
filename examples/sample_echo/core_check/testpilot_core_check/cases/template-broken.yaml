@@ -1,0 +1,31 @@
+id: template-broken
+name: template-broken
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    template: '@WORK@/t.md'
+  args: []
+  files:
+    t.md: '# {{plugin_name}} {{status}} fw={{plugin.fw}}
+
+      {{#rows}}
+
+      - {{case_id}}: {{result}}/{{result_type}} r{{round}}
+
+      {{/rows}}
+
+      '
+expect:
+  exit: 0
+  rows:
+  - - a
+    - 1
+    - Pass
+    - ''
+  report:
+  - '| a | 0.0 s | 1 | Pass | — |'
+  - 't.md: line 1: unknown field {{plugin.fw}}'

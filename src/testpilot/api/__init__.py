@@ -7,10 +7,7 @@ from __future__ import annotations
 
 from testpilot.core.api_entry import run_one_case
 from testpilot.core.case_utils import (
-    case_band_results,
-    case_d_number,
     case_matches_requested_ids,
-    overall_case_status,
     sanitize_case_id,
     step_command_lines,
     stringify_step_command,
@@ -23,20 +20,8 @@ from testpilot.cli_support import (
 )
 from testpilot.core.plugin_base import IncompatiblePluginError, PluginBase
 from testpilot.core.prepared_run import PreparedRun
-from testpilot.core.role_plan import (
-    CaptureRolePlanRequest,
-    EffectiveRolePlan,
-    RolePlanIdentity,
-    RolePlanOptionRequest,
-    RolePlanProviderOption,
-)
-from testpilot.core.run_start_gate import (
-    PrepareRunAfterCaptureContext,
-    PrepareRunGateEvidence,
-    PrepareRunGateOutcome,
-    PrepareRunGateResult,
-    RunCapability,
-)
+from testpilot.core.results import OutcomeUnknown, fail
+from testpilot.core.run_context import RunContext, RunResult
 from testpilot.core.testbed_config import TestbedConfig
 from testpilot.reporting.html_reporter import HtmlReporter
 from testpilot.reporting.reporter import (
@@ -56,51 +41,35 @@ from testpilot.schema.case_schema import (
     validate_string_list,
     validate_case,
 )
-from testpilot.transport.base import StubTransport, TransportBase
-from testpilot.transport.factory import create_transport
-from testpilot.serialwrap_binary import resolve_serialwrap_binary
 
-from testpilot.runtime.run_backend import (
-    ExportRequest,
-    ExportResult,
-    RunBackend,
-    RunHandle,
-)
 from testpilot.core.tier2_recovery import (
     Tier2Capability,
     Tier2PlanValidationError,
     Tier2RecoveryAudit,
     Tier2RecoveryContext,
 )
+from testpilot.takeover import AgentTool, StopTakeover, TakeoverRequest
 
-from testpilot.api import excel_adapter  # noqa: F401  (公開子模組)
 
-API_VERSION = "1.7"
+API_VERSION = "2.0"
 
 __all__ = [
     "API_VERSION",
     "IncompatiblePluginError",
     "PluginBase",
     "PreparedRun",
-    "CaptureRolePlanRequest",
-    "RolePlanOptionRequest",
-    "RolePlanIdentity",
-    "RolePlanProviderOption",
-    "EffectiveRolePlan",
-    "PrepareRunAfterCaptureContext",
-    "PrepareRunGateEvidence",
-    "PrepareRunGateOutcome",
-    "PrepareRunGateResult",
-    "RunCapability",
+    "OutcomeUnknown",
+    "fail",
+    "RunContext",
+    "RunResult",
+    "AgentTool",
+    "StopTakeover",
+    "TakeoverRequest",
     "IReporter",
     "MarkdownReporter",
     "JsonReporter",
     "HtmlReporter",
     "generate_reports",
-    "TransportBase",
-    "StubTransport",
-    "create_transport",
-    "resolve_serialwrap_binary",
     "load_case",
     "load_cases_dir",
     "CaseValidationError",
@@ -113,23 +82,15 @@ __all__ = [
     "TestbedConfig",
     "stringify_step_command",
     "step_command_lines",
-    "case_band_results",
     "case_matches_requested_ids",
-    "overall_case_status",
     "sanitize_case_id",
-    "case_d_number",
     "run_one_case",
     "CliRegistrar",
     "get_orchestrator",
     "load_registered_plugin",
     "run_plugin_cases",
-    "RunBackend",
-    "RunHandle",
-    "ExportRequest",
-    "ExportResult",
     "Tier2Capability",
     "Tier2PlanValidationError",
     "Tier2RecoveryAudit",
     "Tier2RecoveryContext",
-    "excel_adapter",
 ]

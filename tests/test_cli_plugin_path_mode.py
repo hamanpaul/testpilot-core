@@ -18,7 +18,6 @@ from pathlib import Path
 import sys
 import textwrap
 
-import click
 from click.testing import CliRunner
 import pytest
 
@@ -70,7 +69,7 @@ def _write_plugin_project(
 
 
             class Plugin(PluginBase):
-                api_version = "1.2"
+                api_version = "2.0"
 
                 @property
                 def name(self) -> str:

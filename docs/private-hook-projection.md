@@ -1,7 +1,7 @@
 # Private hook payload projection
 
-SDK API 1.7 lets a plugin choose what Core lifecycle hooks and Engine result
-surfaces may observe. The evaluator continues to use the original in-process
+A plugin can choose what Core lifecycle hooks and Engine result surfaces may
+observe. The evaluator continues to use the original in-process
 case and step results, including private captures.
 
 ## Projector contract
@@ -57,14 +57,19 @@ unredacted private values from it.
 
 The default implementation returns the envelope unchanged for compatibility.
 Plugins that need to keep private values out of hook and Engine result surfaces
-should declare `api_version = "1.7"` and override the method to remove or
-replace sensitive values in both `data` and `context`. The projector should be
+should override the method to remove or replace sensitive values in both
+`data` and `context`. The projector should be
 deterministic and should not perform I/O.
 
 Core merges only its supported controls from the projected return: the
 case-local `max_attempts` adjustment, `HookResult.proceed` / `advice`, and the
 existing remediation history, tier-2 audit, recovery marker, failure snapshot,
-remediation decision, transport evidence, and abort controls. Observer edits
+remediation decision, transport evidence, and abort controls. A projector
+cannot hide that the run has to stop: when a repair hook reports an unknown
+outcome or asks for `abort_run`, Core stops even if the projection dropped the
+field. A dropped `abort_reason` is shown as `plugin_failure_abort`. A projector
+that drops both `remediation_history` and `remediation_trace_entry` also loses
+the result type `PassAfterRemediation`. Observer edits
 to step results, commands, outputs, the case, or earlier attempts cannot change
 the verdict or overwrite the retained evidence.
 
@@ -77,7 +82,9 @@ its category and reason remain available even if the projector removes
 case fallback. A present but invalid or mismatched snapshot uses Core's normal
 phase defaults without reading private case evidence.
 
-If deep-copying fails, the projector raises, or the returned envelope is
+In the copied `data`, a value that cannot be copied, such as a process or a
+lock, is replaced by its type name; the evaluator keeps the original. If
+`context` cannot be copied, the projector raises, or the returned envelope is
 malformed, Core stops the case with the finite reason
 `hook_payload_projection_failed`. It does not retry with the raw payload or
 format the projector exception. If safe transport evidence already says the
@@ -97,8 +104,8 @@ retry path.
 ## Boundary
 
 Projection covers Core lifecycle hook copies and Engine attempt, failure
-snapshot, and trace values derived from those results. It does not redact raw
-UART/WAL capture files and does not guarantee that a plugin-generated report
+snapshot, and trace values derived from those results. It does not redact files
+that the plugin or its tools write, and it does not guarantee that a plugin-generated report
 sanitizes the plugin's private evidence. Plugins remain responsible for their
 own report and transport-retention boundaries.
 

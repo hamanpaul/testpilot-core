@@ -1,0 +1,21 @@
+id: setup-false
+name: setup-false
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    setup_env: false
+  args: []
+  files: {}
+expect:
+  exit: 1
+  rows:
+  - - a
+    - 1
+    - Fail
+    - FailEnv
+  status:
+  - ok

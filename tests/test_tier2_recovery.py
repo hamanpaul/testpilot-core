@@ -245,7 +245,6 @@ def test_parse_plan_accepts_plain_json_and_marks_tier2_actions() -> None:
             "executor_key": "service_restart",
             "description": "restart readiness service",
             "device": "",
-            "band": "",
             "params": {"service": "readiness"},
             "safety_class": "tier2_env",
             "source": "tier2-agent",

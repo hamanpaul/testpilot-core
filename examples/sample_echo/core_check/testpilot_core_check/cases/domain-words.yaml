@@ -1,0 +1,23 @@
+id: domain-words
+name: domain-words
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    execute_step:
+      success: true
+      output: ''
+      status: accepted
+      partial: true
+  args: []
+  files: {}
+expect:
+  exit: 0
+  rows:
+  - - a
+    - 1
+    - Pass
+    - ''

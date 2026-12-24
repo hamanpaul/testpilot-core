@@ -1,0 +1,23 @@
+id: step-false
+name: step-false
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    execute_step:
+      success: false
+      output: ''
+  args: []
+  files: {}
+expect:
+  exit: 1
+  rows:
+  - - a
+    - 1
+    - Fail
+    - FailTest
+  status:
+  - ok

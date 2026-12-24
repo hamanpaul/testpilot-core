@@ -19,8 +19,6 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     needs: project-policy
-    env:
-      SERIALWRAP_BIN: /tmp/serialwrap
 
     steps:
       - name: Check out repository
@@ -38,45 +36,16 @@ jobs:
           python -m pip install --upgrade pip uv
           uv pip install --system -e ".[dev]"
 
-      - name: Bootstrap CI testbed and serialwrap stub
+      - name: Allow the agent sandbox and prove that it starts
+        # Ubuntu 24.04 blocks unprivileged user namespaces; without this the
+        # take-over tests could not run, and they fail instead of skipping in CI.
         run: |
-          mkdir -p configs
-          rm -rf /tmp/serialwrap
-          cat > configs/testbed.yaml <<'EOF'
-          testbed:
-            name: lab-bench-1
-            devices:
-              DUT:
-                role: ap
-                transport: serial
-                selector: COM0
-                serial_port: /dev/ttyUSB0
-                baudrate: 115200
-              STA:
-                role: sta
-                transport: serial
-                selector: COM1
-                serial_port: /dev/ttyUSB1
-                baudrate: 115200
-              EndpointPC:
-                role: endpoint
-                transport: ssh
-                host: 192.168.1.100
-                user: testpilot
-            variables:
-              SSID_5G: testpilot5G
-              KEY_5G: "00000000"
-              SSID_6G: testpilot6G
-              KEY_6G: "00000000"
-              SSID_24G: testpilot2G
-              KEY_24G: "00000000"
-              sta_available_bands: [5g, 6g, 2.4g]
-          EOF
-          cat > /tmp/serialwrap <<'EOF'
-          #!/usr/bin/env sh
-          exit 0
-          EOF
-          chmod +x /tmp/serialwrap
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --unshare-all --unshare-user --disable-userns --die-with-parent --new-session \
+            --clearenv --cap-drop ALL --ro-bind /usr /usr --symlink usr/bin /bin \
+            --symlink usr/lib /lib --symlink usr/lib64 /lib64 --proc /proc --dev /dev \
+            /usr/bin/python3 -I -c 'print("sandbox ok")'
 
       - name: Verify tag matches project version
         env:
@@ -92,6 +61,12 @@ jobs:
       - name: Build wheel
         run: uv build --wheel
 
+      - name: Installed size and dependencies
+        run: |
+          uv venv /tmp/size
+          uv pip install --python /tmp/size/bin/python dist/*.whl
+          python scripts/check_installed_size.py /tmp/size/lib/python3.11/site-packages
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -101,7 +76,8 @@ jobs:
             echo "Release already exists for $TAG_NAME"
             exit 0
           fi
-          gh release create "$TAG_NAME" --verify-tag --generate-notes --title "$TAG_NAME"
+          # Not "Latest": installed 0.3.x follow that, and their plugins do not accept 1.x.
+          gh release create "$TAG_NAME" --latest=false --verify-tag --generate-notes --title "$TAG_NAME"
 
       - name: Upload wheel to release
         env:

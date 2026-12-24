@@ -1,19 +1,24 @@
 from __future__ import annotations
 
-import pytest
+import os
+import subprocess
 
-from testpilot.runtime import _serialwrap_log
+import pytest
 
 
 @pytest.fixture(autouse=True)
-def _reset_serialwrap_run_target(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep run-scoped CLI binding state from leaking between unit tests."""
-    defaults = {
-        "_configured_bin": None,
-        "_configured_socket": None,
-        "_configured_enabled": True,
-        "_configured_reason": "",
-        "_configured_owner": None,
-    }
-    for name, value in defaults.items():
-        monkeypatch.setattr(_serialwrap_log, name, value)
+def no_agent_of_the_developer(tmp_path_factory, monkeypatch):
+    """An agents.yaml in the developer's home must never start an agent in a test."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.getbasetemp() / "empty-config"))
+
+
+@pytest.fixture(scope="session")
+def bwrap():
+    """The real sandbox. A developer's machine without it skips; CI prepares it, so there it must work."""
+    try:
+        subprocess.run(
+            ["bwrap", "--unshare-all", "--unshare-user", "--disable-userns", "--ro-bind", "/", "/", "true"],
+            check=True, capture_output=True, timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        (pytest.fail if os.environ.get("CI") else pytest.skip)(f"no sandbox: {exc}")

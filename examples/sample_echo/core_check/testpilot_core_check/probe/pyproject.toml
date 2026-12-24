@@ -1,0 +1,6 @@
+[project]
+name = "core-probe"
+version = "0"
+
+[project.entry-points."testpilot.plugins"]
+core_probe = "core_probe:Plugin"

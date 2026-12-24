@@ -1,0 +1,22 @@
+id: step-raises
+name: step-raises
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    execute_step:
+      raise: boom
+  args: []
+  files: {}
+expect:
+  exit: 1
+  rows:
+  - - a
+    - 1
+    - Fail
+    - Inconclusive
+  status:
+  - ok

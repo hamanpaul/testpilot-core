@@ -1,0 +1,27 @@
+id: unknown-raised
+name: unknown-raised
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    cases:
+    - a
+    - b
+    a.setup_env:
+      unknown: port dropped
+  args: []
+  files: {}
+expect:
+  exit: 3
+  status:
+  - aborted
+  rows:
+  - - a
+    - 1
+    - Fail
+    - FailEnv
+  hooks:
+  - a.setup_env.1

@@ -1,0 +1,28 @@
+id: template
+name: template
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do:
+    template: '@WORK@/t.md'
+    fields:
+      fw: 7|1
+  args: []
+  files:
+    t.md: '# {{plugin_name}} {{status}} fw={{plugin.fw}}
+
+      {{#rows}}
+
+      - {{case_id}}: {{result}}/{{result_type}} r{{round}}
+
+      {{/rows}}
+
+      '
+expect:
+  exit: 0
+  report:
+  - '# core_probe ok fw=7\|1'
+  - '- a: Pass/— r1'

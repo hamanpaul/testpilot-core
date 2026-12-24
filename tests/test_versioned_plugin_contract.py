@@ -13,7 +13,7 @@ def test_api_version_is_semver():
     from testpilot.api import API_VERSION
 
     assert re.fullmatch(r"\d+\.\d+", API_VERSION)
-    assert API_VERSION == "1.7"
+    assert API_VERSION == "2.0"
 
 
 def test_tier2_recovery_contract_types_are_exported():
@@ -21,45 +21,6 @@ def test_tier2_recovery_contract_types_are_exported():
 
     assert Tier2RecoveryContext.__name__ == "Tier2RecoveryContext"
     assert Tier2RecoveryAudit.__name__ == "Tier2RecoveryAudit"
-
-
-def test_prepared_run_no_io_is_public_and_opt_in():
-    from testpilot.api import PreparedRun
-
-    assert PreparedRun(cases=[]).no_io is False
-    assert PreparedRun(cases=[], no_io=True).no_io is True
-    assert PreparedRun(cases=[]).run_start_gate is None
-
-
-def test_run_start_gate_contract_types_are_public_and_frozen():
-    from dataclasses import FrozenInstanceError
-
-    from testpilot.api import (
-        PrepareRunAfterCaptureContext,
-        PrepareRunGateEvidence,
-        PrepareRunGateOutcome,
-        PrepareRunGateResult,
-        RunCapability,
-    )
-
-    context = PrepareRunAfterCaptureContext("run-1", 0, "binding-1")
-    result = PrepareRunGateResult(
-        PrepareRunGateOutcome.ACCEPTED,
-        "identity_verified",
-        (PrepareRunGateEvidence("dut_identity", PrepareRunGateOutcome.ACCEPTED, "same_boot"),),
-    )
-
-    assert RunCapability.STRICT_CAPTURE_BINDING.value == "strict_capture_binding"
-    assert context.start_sequence == 0
-    assert result.to_payload() == {
-        "outcome": "accepted",
-        "reason_code": "identity_verified",
-        "evidence": [
-            {"check": "dut_identity", "outcome": "accepted", "reason_code": "same_boot"}
-        ],
-    }
-    with pytest.raises(FrozenInstanceError):
-        result.reason_code = "changed"
 
 
 def test_incompatible_error_exported():
@@ -145,7 +106,7 @@ def _plugin_class(name: str, api_version: Any) -> type:
     return Plugin
 
 
-@pytest.mark.parametrize("declared", ["1.3", "1.4"])
+@pytest.mark.parametrize("declared", ["2.0"])
 def test_loader_accepts_compatible_plugin_and_caches_it(declared):
     from testpilot.core.plugin_loader import PluginLoader
 
@@ -197,7 +158,7 @@ def test_loader_accepts_api_15_plugin_on_api_16_host():
     from testpilot.core.plugin_loader import PluginLoader
 
     loader = PluginLoader.from_entry_points([
-        _FakeEntryPoint("dummy", _plugin_class("dummy", "1.5")),
+        _FakeEntryPoint("dummy", _plugin_class("dummy", "2.0")),
     ])
 
     assert loader.load("dummy").name == "dummy"
@@ -259,7 +220,7 @@ def test_loader_rejects_api_17_plugin_on_api_16_host_before_instantiation(monkey
     assert loader.loaded == {}
 
 
-@pytest.mark.parametrize("declared", [None, "1", 1.0, "1.8", "2.0"])
+@pytest.mark.parametrize("declared", [None, "1", 1.0, "1.8", "2.1", "3.0"])
 def test_loader_rejects_incompatible_plugin_without_caching(declared):
     from testpilot.api import IncompatiblePluginError
     from testpilot.core.plugin_loader import PluginLoader
@@ -279,7 +240,7 @@ def test_loader_rejects_incompatible_plugin_before_instantiation():
     from testpilot.core.plugin_loader import PluginLoader
 
     class IncompatiblePlugin(PluginBase):
-        api_version = "2.0"
+        api_version = "1.7"
         initialized = False
 
         def __init__(self) -> None:
@@ -340,7 +301,7 @@ def test_load_all_rejects_incompatible_plugin_explicitly():
     from testpilot.core.plugin_loader import PluginLoader
 
     loader = PluginLoader.from_entry_points([
-        _FakeEntryPoint("dummy", _plugin_class("dummy", "2.0")),
+        _FakeEntryPoint("dummy", _plugin_class("dummy", "1.7")),
     ])
 
     with pytest.raises(IncompatiblePluginError):

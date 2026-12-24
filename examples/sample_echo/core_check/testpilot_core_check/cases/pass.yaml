@@ -1,0 +1,28 @@
+id: pass
+name: pass
+steps:
+- id: probe
+  action: run
+pass_criteria:
+- see expect
+probe:
+  do: {}
+  args: []
+  files: {}
+expect:
+  exit: 0
+  hooks:
+  - a.setup_env.1
+  - a.verify_env.1
+  - a.execute_step.1
+  - a.evaluate.1
+  - a.teardown.1
+  rows:
+  - - a
+    - 1
+    - Pass
+    - ''
+  status:
+  - ok
+  report:
+  - '| a | 0.0 s | 1 | Pass | — |'

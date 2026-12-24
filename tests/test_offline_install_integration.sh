@@ -131,6 +131,10 @@ echo "[OK] Bundle + SHA256SUMS staged"
 TP_HOME="$WORK/managed/share/testpilot"
 TP_BIN="$WORK/managed/bin"
 TP_SKILLS="$WORK/managed/skills"
+# The installer also cleans up old pipx and user-site installations; here it must
+# only find an empty home, never the one of the person who runs this test.
+export HOME="$WORK/home"
+mkdir -p "$HOME"
 echo "[INFO] Running scripts/install.sh --offline <bundle> (isolated home) ..."
 # Pin uv's venv interpreter to the SAME python3 the bundle was tagged/built for,
 # so the cpXY wheels resolve (uv may otherwise default to a different minor).

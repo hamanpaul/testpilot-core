@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -118,31 +117,6 @@ class TestHtmlReporter:
         assert "Failed Cases" in text
         assert "Pass Rate" in text
 
-    def test_kpi_strip_keeps_counts_with_precomputed_wifi_summary(self, tmp_path: Path) -> None:
-        cases = [
-            {"case_id": "D001", "result_5g": "Pass", "result_6g": "Pass", "result_24g": "Pass"},
-            {"case_id": "D002", "result_5g": "Fail", "result_6g": "Pass", "result_24g": "Pass"},
-            {"case_id": "D003", "result_5g": "Skip", "result_6g": "Skip", "result_24g": "Skip"},
-        ]
-        meta = {
-            **_META,
-            "plugin_summary": {
-                "policy_version": "wifi_llapi_summary_v1",
-                "band_category": [],
-                "bucket_totals": {},
-                "raw_totals": {},
-            },
-        }
-        out = tmp_path / "report.html"
-
-        HtmlReporter().generate(cases, meta, out)
-
-        text = out.read_text(encoding="utf-8")
-        assert '<div class="label">Total Cases</div><div class="value">3</div>' in text
-        assert '<div class="label">Pass Cases</div><div class="value">1</div>' in text
-        assert '<div class="label">Failed Cases</div><div class="value">1</div>' in text
-        assert '<div class="label">Other Cases</div><div class="value">1</div>' in text
-        assert '<div class="label">Pass Rate</div><div class="value">50.00%</div>' in text
 
     def test_contains_summary_table(self, tmp_path: Path) -> None:
         out = tmp_path / "report.html"
@@ -383,68 +357,6 @@ class TestEdgeCases:
         assert "sta reconnect failed" in text
         assert "builtin-fallback" in text
 
-    def test_log_references(self, tmp_path: Path) -> None:
-        cases: list[dict[str, Any]] = [
-            {
-                "case_id": "D070",
-                "result_5g": "pass",
-                "dut_log_lines": "L100-L200",
-                "sta_log_lines": "L50-L80",
-            },
-        ]
-        out = tmp_path / "report.html"
-        HtmlReporter().generate(cases, _META, out)
-        text = out.read_text(encoding="utf-8")
-        assert "L100-L200" in text
-        assert "L50-L80" in text
-        assert "Log Reference" in text
-
-    def test_log_snippets_from_artifact_logs(self, tmp_path: Path) -> None:
-        (tmp_path / "DUT.log").write_text(
-            "dut line 1\ndut line 2\ndut line 3\ndut line 4\n",
-            encoding="utf-8",
-        )
-        (tmp_path / "STA.log").write_text(
-            "sta line 1\nsta line 2\nsta line 3\n",
-            encoding="utf-8",
-        )
-        cases: list[dict[str, Any]] = [
-            {
-                "case_id": "D071",
-                "result_5g": "fail",
-                "dut_log_lines": "L2-L3",
-                "sta_log_lines": "L1-L2",
-            },
-        ]
-        out = tmp_path / "report.html"
-        HtmlReporter().generate(cases, _META, out)
-        text = out.read_text(encoding="utf-8")
-        assert "DUT Log Snippet" in text
-        assert "STA Log Snippet" in text
-        assert "L2: dut line 2" in text
-        assert "L3: dut line 3" in text
-        assert "L1: sta line 1" in text
-        assert "L2: sta line 2" in text
-
-    def test_log_snippets_truncate_large_ranges(self, tmp_path: Path) -> None:
-        dut_lines = "\n".join(f"dut line {idx}" for idx in range(1, 201)) + "\n"
-        (tmp_path / "DUT.log").write_text(dut_lines, encoding="utf-8")
-        cases: list[dict[str, Any]] = [
-            {
-                "case_id": "D072",
-                "result_5g": "fail",
-                "dut_log_lines": "L1-L200",
-            },
-        ]
-        out = tmp_path / "report.html"
-        HtmlReporter().generate(cases, _META, out)
-        text = out.read_text(encoding="utf-8")
-        assert "Snippet truncated for readability" in text
-        assert "L1: dut line 1" in text
-        assert "L60: dut line 60" in text
-        assert "... (80 lines omitted) ..." in text
-        assert "L141: dut line 141" in text
-        assert "L200: dut line 200" in text
 
     def test_multiline_command_output(self, tmp_path: Path) -> None:
         cases: list[dict[str, Any]] = [
@@ -507,19 +419,6 @@ _PRECOMPUTED_SUMMARY: dict[str, Any] = {
 }
 
 
-def test_html_reporter_renders_hybrid_summary(tmp_path: Path) -> None:
-    meta_with_summary: dict[str, Any] = {
-        **_META,
-        "plugin_summary": _PRECOMPUTED_SUMMARY,
-    }
-    out = tmp_path / "report.html"
-    HtmlReporter().generate(_CASES, meta_with_summary, out)
-    text = out.read_text(encoding="utf-8")
-    assert "WiFi LLAPI Hybrid Summary" in text
-    assert "WiFi.AccessPoint" in text
-    assert "To be confirmed" in text
-
-
 # ---------------------------------------------------------------------------
 # Hybrid (tri-band) summary layout: placement, per-band colour, TOTAL row,
 # and hiding of the empty WiFi.Other catch-all row.
@@ -572,35 +471,3 @@ _HYBRID_SUMMARY_WITH_TOTALS: dict[str, Any] = {
     "diagnostic_status": {},
     "per_case": [],
 }
-
-
-def _render_hybrid(tmp_path: Path) -> str:
-    meta = {**_META, "plugin_summary": _HYBRID_SUMMARY_WITH_TOTALS}
-    out = tmp_path / "report.html"
-    HtmlReporter().generate(_CASES, meta, out)
-    return out.read_text(encoding="utf-8")
-
-
-def test_hybrid_summary_positioned_below_kpi_above_summary_table(tmp_path: Path) -> None:
-    text = _render_hybrid(tmp_path)
-    # anchor on the body markup, not the '.kpi-strip' rule inside <style>
-    kpi = text.index('<div class="kpi-strip">')
-    hybrid = text.index("<h2>WiFi LLAPI Hybrid Summary</h2>")
-    summary_table = text.index("<h2>Summary</h2>")
-    assert kpi < hybrid < summary_table
-
-
-def test_hybrid_summary_rows_carry_band_class(tmp_path: Path) -> None:
-    assert 'class="band-5g"' in _render_hybrid(tmp_path)
-
-
-def test_hybrid_summary_emits_per_band_total_row(tmp_path: Path) -> None:
-    text = _render_hybrid(tmp_path)
-    assert "band-total" in text
-    assert "<strong>TOTAL</strong>" in text
-
-
-def test_hybrid_summary_hides_empty_other_row(tmp_path: Path) -> None:
-    text = _render_hybrid(tmp_path)
-    assert "WiFi.AccessPoint" in text
-    assert "WiFi.Other" not in text
