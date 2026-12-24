@@ -9,6 +9,26 @@ preparation.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-24
+
+### Added
+- 新增 `examples/sample_echo/core_check`：不需要硬體、專門驗證 testpilot-core 的 plugin，CI 每次都會執行並由不依賴 core 的 judge 重新核對。
+- 環境準備失敗時，plugin 可以用 `request_takeover()` 請 core 在沙箱裡啟動 CLI agent。Agent 只能用 plugin 給的工具，修好與否仍由 `verify_env()` 決定。支援 claude、codex、copilot、pi、grok、agy；預設全部關閉，每個 CLI 的版本、模型與 effort 都要先用 `testpilot agent-check` 通過一次。沒有支援 Gemini CLI：Google 已在 2026-06-18 停止它的個人帳號登入，由 `agy` 取代。
+- `run.json` 記下這次執行的 core、plugin 與每個 case 的 hash、安裝方式與 git 狀態，並指出執行期間改過的檔案。
+- `testpilot run` 新增 `--repeat N`、`--duration 12h` 與 `--stop-on-fail`。每輪各留一份結果，最後產生一份總表；環境失敗另外計數，不會讓後面的輪次停下。
+- Plugin 沒有自己的報表時，core 產生 `report.md` 表格（case、時間、輪次、結果、結果類型）；plugin 也可以用 `report_template()` 提供 `.md` 或 `.html` 版面。沒有 reporter 的 plugin 現在也會真的執行 case。
+
+### Changed
+- BREAKING: `testpilot run` 的 exit code 改成 0（全部通過）、1（有 case 失敗）、2（不能開始）、3（沒有完整結果）、130（被中斷）。原本失敗時多半也回傳 0；呼叫 testpilot 的 script 要跟著改。
+- BREAKING: 安裝程式建立全新環境，通過檢查後才換掉舊的，失敗時放回去。預設 manifest 不列 plugin，也不再安裝 serialwrap；舊環境裡的 serialwrap 更新後就沒有了，要自己安裝。從 0.3.x 升級要執行新版的 `scripts/install.sh`，不能用 `testpilot --update`。
+- BREAKING: SDK 2.0。所有 run 都經過同一個 run loop，plugin 自帶的 runner 也在裡面執行。Core 不再認識板子、通訊方式、頻段、WiFi 報表或韌體版本，也不再附 Copilot SDK 與 Azure 登入。安裝後約 4 MB（原本約 160 MB），執行期只依賴 `click` 與 `pyyaml`。1.x 的 plugin 會被拒絕載入並附上處理方式；遷移步驟見 `docs/migration-2.0.md`。
+- 寫 plugin 的 skill、指南、範本與遷移指南隨 wheel 安裝；`testpilot skill` 印出它的路徑。
+
+### Fixed
+- `run.json` 記下實際使用的 testbed 檔與它的 hash；`testbed_report_keys` 列出的值才會寫進記錄。沒有標記的 `configs/testbed.yaml` 會改名保留，不再直接蓋掉；放錯的 testbed 路徑會有警告。
+- 命令結果無法確認時，絕不會變成通過：plugin 用 `OutcomeUnknown` 或 `"outcome": "unknown"` 說明後，core 不重試、不清理，並停止整個 run。Hook 必須剛好回傳 `True`／`False`，其他值是 `FailConfig`；step 失敗的 case 不會因為缺少說明文字而通過。
+- 用路徑執行 plugin 時，專案裡的其他模組也用該路徑下的版本。以前同一個 plugin 若另外安裝過，第二個最上層 package 會沿用安裝的那一份，判定可能因此出錯。
+
 ## [0.4.0] - 2026-12-24
 
 ### Changed
