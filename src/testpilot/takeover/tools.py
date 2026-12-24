@@ -42,8 +42,8 @@ def _shown(value: Any, schema: Any) -> Any:
         return value
     if schema.get("writeOnly") is True:
         return "<hidden>"
-    declared = schema.get("properties")
-    if isinstance(value, dict) and isinstance(declared, dict):
+    declared = schema.get("properties") or {}
+    if isinstance(value, dict):
         return {key: _shown(item, declared[key]) if key in declared else "<hidden>" for key, item in value.items()}
     if isinstance(value, list):
         return [_shown(item, schema.get("items")) for item in value]

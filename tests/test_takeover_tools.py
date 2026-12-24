@@ -244,3 +244,13 @@ def test_a_secret_argument_reaches_the_tool_but_not_the_record(tmp_path):
     assert server.log[0]["arguments"] == {
         "ssid": "lab", "key": "<hidden>", "users": [{"name": "a", "pin": "<hidden>"}], "any": [1], "kee": "<hidden>",
     }
+
+
+@pytest.mark.parametrize("schema", [{"type": "object"}, {}, {"properties": None}])
+def test_a_tool_that_declares_no_argument_has_all_of_them_hidden(tmp_path, schema):
+    server = ToolServer(str(tmp_path / "t.sock"), [AgentTool("join", "", schema, lambda a: a["key"])], 5)
+    try:
+        assert server._call("join", {"key": "s3cret"}) == ("s3cret", True)
+    finally:
+        server.refuse()
+    assert server.log[0]["arguments"] == {"key": "<hidden>"}
