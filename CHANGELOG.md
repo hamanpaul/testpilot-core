@@ -11,15 +11,11 @@ preparation.
 
 ## [0.4.0] - 2026-12-24
 
-### Added
-
-- Add SDK API 1.5 teardown results so Core can surface failed or unverified cleanup as a terminal environment failure before retry or later case execution. Accepted transport receipts without completion evidence are promoted to unknown through nested cleanup wrappers. Legacy plugins returning `None` keep the existing successful-cleanup behavior.
-
 ### Changed
 
 - SDK API 1.6 adds an opt-in host-enforced post-capture/pre-version run-start gate with frozen typed context/results, strict sequence-marker checks, and terminal artifacts listing unexecuted cases. Unsupported strict capture fails closed before plugin preparation; API 1.4/1.5 plugins retain the legacy path. See `docs/superpowers/specs/2026-10-04-issue153-run-start-gate.md`.
 
-- SDK API 1.5：`PluginBase.teardown()` 可回報失敗／未知的 cleanup 結果；Core 會產生 terminal `FailEnv` 並停止 retry，舊 plugin 回傳 `None` 維持相容。[Issue #61](https://github.com/hamanpaul/testpilot-core/issues/61)
+- Add SDK API 1.5 teardown results so Core can surface failed or unverified cleanup as a terminal environment failure before retry or later case execution. Accepted transport receipts without completion evidence are promoted to unknown through nested cleanup wrappers. Legacy plugins returning `None` keep the existing successful-cleanup behavior. [Issue #61](https://github.com/hamanpaul/testpilot-core/issues/61)
 
 - Increment the plugin SDK contract to API 1.4 and add `PreparedRun.no_io`; empty selections automatically skip run-level DUT/STA capture and firmware-version queries, while plugins can explicitly opt out for an entirely no-I/O prepared selection without skipping per-case results.
 
@@ -63,8 +59,6 @@ preparation.
 
 - Save decoded serialwrap logs as exact UTF-8 payload bytes without platform newline translation, and report the encoded byte length.
 
-- Preserve the projected current-attempt failure snapshot in runtime remediation after private case scratch fields are removed; reject invalid or mismatched projected snapshots without falling back to private evidence.
-
 - Release the Core-local serialwrap logger lease when strict capability preflight rejects malformed provider replies or raises before admission.
 
 - Document the private hook-result projector carrier and cover accepted/unknown transport evidence first introduced by `post_case`, including run abort before later-case work.
@@ -76,12 +70,6 @@ preparation.
 - Stop after unreadable receipt fields or over-budget transport receipt traversal with sanitized unknown, non-replayable evidence; keep ordinary local exceptions without receipt evidence on the existing retry path.
 
 - Treat accepted transport receipts as uncertain across nested results, exceptions, and cleanup responses; preserve the accepted status and command identity while stopping retries and follow-up I/O.
-
-- Apply matching plugin terminal-abort snapshots consistently in direct `PluginBase.run_pipeline()` calls: preserve the abort evidence, honor literal teardown suppression, and keep unknown transport outcomes dominant.
-
-- Keep staged-command producer markers parseable when serial console echo inserts CR/LF wrapping inside commands by splitting the marker literal in generated shell commands; retain strict receipt validation, per-invocation nonces, separate script/cleanup statuses, and the 120-byte UART budget.
-
-- Treat SSH subprocess timeouts, exit status 255, and local signal termination as structured, non-replayable unknown outcomes; stop Engine retries and teardown without exposing command argv in exception formatting.
 
 - Enforce strict run-capability admission at public `Orchestrator.run()` before plugin binding or runner construction; route accepted strict plugins through Core's context-bearing loop and reject legacy custom/direct pipeline paths before setup or verdict work.
 

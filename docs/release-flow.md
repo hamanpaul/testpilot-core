@@ -70,6 +70,9 @@ verdicts. The release owner waived that gate, and the seven-day wait for a MINOR
 release, on 2026-12-24. No complete run of the reference plugin on real hardware
 is on record for this release; the evidence is CI and the plugin's own unit tests.
 
+Its tag goes on the merge commit of its release PR, after the SDK 2.0 PR is merged.
+`main` is then already at 1.0.0, so do not tag the newest commit.
+
 Recommended PR title:
 
 ```text
