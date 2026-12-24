@@ -42,6 +42,9 @@ jobs:
       - name: Run test suite with coverage (core and sample)
         run: .venv/bin/python -m pytest -q tests examples/sample_echo/tests --cov
 
+      - name: Run test suite on the next Python
+        run: uv run --isolated --python 3.12 --extra dev --locked python -m pytest -q tests examples/sample_echo/tests
+
       - name: Sample plugin real-install discovery smoke
         run: |
           uv pip install --no-deps --python .venv/bin/python ./examples/sample_echo

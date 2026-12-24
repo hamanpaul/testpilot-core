@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import csv
 from datetime import date
 import hashlib
 from importlib import metadata
 import json
 import logging
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 from typing import Any
@@ -99,12 +100,14 @@ def _record_mismatch(root: Path, distribution: Any, digests: Mapping[str, str]) 
     """Names under *root* that differ from, or are missing in, the wheel's RECORD."""
     expected: dict[str, str] = {}
     actual = {name: _urlsafe(value) for name, value in digests.items()}
-    for item in distribution.files or []:
-        path = Path(distribution.locate_file(item)).resolve()
-        if item.hash is None or _skipped(item.parts):
+    # Not distribution.files: from Python 3.12 on it leaves out the files that are missing.
+    for listed, recorded, _size in csv.reader((distribution.read_text("RECORD") or "").splitlines()):
+        item = PurePosixPath(listed)
+        if not recorded or _skipped(item.parts):
             continue
+        path = Path(distribution.locate_file(item)).resolve()
         name = (path.relative_to(root) if path.is_relative_to(root) else item).as_posix()
-        expected[name] = item.hash.value
+        expected[name] = recorded.partition("=")[2]
         if name not in actual and path.is_file():  # a second package of the same wheel, or its metadata
             actual[name] = _urlsafe(_digest(path))
     return sorted(
