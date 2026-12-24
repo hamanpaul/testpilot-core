@@ -13,6 +13,6 @@
 # and run the installer with TESTPILOT_MANIFEST=<your file>.
 core:
   distribution: testpilot-core
-  version: "0.3.9"
+  version: "1.0.0"
   private: false
 plugins: []
