@@ -86,6 +86,14 @@ def _capture_transport_sources(*values: Any) -> tuple[list[dict[str, Any]], bool
 
     while pending:
         value = pending.popleft()
+        if not isinstance(value, (BaseException, Mapping)) or id(value) in seen:
+            continue
+        if len(seen) >= _MAX_TRANSPORT_RECEIPT_NODES:
+            unreadable = True
+            break
+
+        seen.add(id(value))
+        keepalive.append(value)
         if isinstance(value, BaseException):
             for name in ("result", "transport_result"):
                 try:
@@ -99,14 +107,6 @@ def _capture_transport_sources(*values: Any) -> tuple[list[dict[str, Any]], bool
                     pending.append(child)
             continue
 
-        if not isinstance(value, Mapping) or id(value) in seen:
-            continue
-        if len(sources) >= _MAX_TRANSPORT_RECEIPT_NODES:
-            unreadable = True
-            break
-
-        seen.add(id(value))
-        keepalive.append(value)
         source: dict[str, Any] = {}
         for name in (*_TRANSPORT_WRAPPER_FIELDS, *_TRANSPORT_FIELD_ORDER):
             try:
