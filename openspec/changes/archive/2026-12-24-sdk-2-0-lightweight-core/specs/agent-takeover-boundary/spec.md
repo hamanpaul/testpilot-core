@@ -41,7 +41,11 @@ Agent SHALL 只在 `bwrap` 沙箱內執行，並在啟動前證明裝置、host 
 - **THEN** 結束原因是 `refused`，並指出是哪一項
 
 ### Requirement: 每次接手都有稽核記錄
-Core SHALL 把 CLI、版本、模型、effort、結束原因、每次工具呼叫與連線寫入 `agent_takeover/<case>.json`。Core MUST NOT 自己寫入憑證。記錄保存 CLI 送出的內容，指南 SHALL 說明分享前要先看過。記錄無法寫入時，case 的結果 SHALL 不變。
+Core SHALL 把 CLI、版本、模型、effort、結束原因、每次工具呼叫與連線寫入 `agent_takeover/<case>.json`。Core MUST NOT 自己寫入憑證。記錄保存 CLI 送出的內容，指南 SHALL 說明分享前要先看過。記錄無法寫入時，case 的結果 SHALL 不變。 Tool 的 schema 標為 `writeOnly` 的參數，以及 schema 沒有宣告的參數，Core SHALL 只寫入 `<hidden>`；tool 收到的值 MUST NOT 改變。
+
+#### Scenario: 私密參數
+- **WHEN** agent 傳入標為 `writeOnly` 的參數
+- **THEN** 記錄中的值是 `<hidden>`，tool 收到原本的值
 
 #### Scenario: 磁碟已滿
 - **WHEN** 稽核記錄寫不進去

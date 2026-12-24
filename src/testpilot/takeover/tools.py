@@ -27,12 +27,27 @@ class AgentTool:
     """One function the agent may call. It runs outside the sandbox, in the plugin's own code.
 
     The schema only tells the model what to send: *call* must check every argument itself.
+    An argument marked ``"writeOnly": true`` there is hidden in the record.
     """
 
     name: str
     description: str
     input_schema: dict[str, Any]
     call: Callable[[dict[str, Any]], str]
+
+
+def _shown(value: Any, schema: Any) -> Any:
+    """*value* for the record. Hidden: what *schema* marks ``writeOnly``, and names it does not declare."""
+    if not isinstance(schema, dict):
+        return value
+    if schema.get("writeOnly") is True:
+        return "<hidden>"
+    declared = schema.get("properties")
+    if isinstance(value, dict) and isinstance(declared, dict):
+        return {key: _shown(item, declared[key]) if key in declared else "<hidden>" for key, item in value.items()}
+    if isinstance(value, list):
+        return [_shown(item, schema.get("items")) for item in value]
+    return value
 
 
 class ToolServer:
@@ -114,7 +129,10 @@ class ToolServer:
                 self.stop_reason = "tool_budget"
                 return "no tool call left", False
             begin, ok, text = time.monotonic(), False, ""
-            entry: dict[str, Any] = {"at": round(begin - self._started, 3), "tool": name, "arguments": arguments}
+            entry: dict[str, Any] = {
+                "at": round(begin - self._started, 3), "tool": name,
+                "arguments": _shown(arguments, self._tools[name].input_schema),
+            }
             self.log.append(entry)
             try:
                 returned = self._tools[name].call(arguments)

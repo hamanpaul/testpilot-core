@@ -222,3 +222,25 @@ def test_nothing_is_kept_of_a_client_that_left(serve):
     for thread in threading.enumerate()[threads:]:
         thread.join(5)
     assert server._clients == set()
+
+
+def test_a_secret_argument_reaches_the_tool_but_not_the_record(tmp_path):
+    seen = []
+    schema = {"type": "object", "properties": {
+        "ssid": {"type": "string"},
+        "key": {"type": "string", "writeOnly": True},
+        "users": {"type": "array", "items": {"type": "object", "properties": {
+            "name": {"type": "string"}, "pin": {"writeOnly": True},
+        }}},
+        "any": True,
+    }}
+    sent = {"ssid": "lab", "key": "s3cret", "users": [{"name": "a", "pin": 7}], "any": [1], "kee": "s3cret"}
+    server = ToolServer(str(tmp_path / "t.sock"), [AgentTool("join", "", schema, lambda a: seen.append(a) or "ok")], 5)
+    try:
+        assert server._call("join", sent) == ("ok", True)
+    finally:
+        server.refuse()
+    assert seen == [sent]
+    assert server.log[0]["arguments"] == {
+        "ssid": "lab", "key": "<hidden>", "users": [{"name": "a", "pin": "<hidden>"}], "any": [1], "kee": "<hidden>",
+    }
